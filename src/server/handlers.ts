@@ -163,17 +163,15 @@ export async function handleCallback(
 
   let appState: { returnTo?: string } | undefined;
 
-  // When the app sits behind a TLS-terminating proxy (e.g. Nginx, Caddy, AWS ALB)
-  // the inbound request arrives over plain HTTP, so request.url carries an http://
-  // scheme even though AUTH0_APP_BASE_URL is https://. handleLogin built the
-  // redirect_uri from appBaseUrl (https://), so completeInteractiveLogin must
-  // receive the same scheme — otherwise Auth0 rejects the token exchange with a
-  // redirect_uri mismatch. We correct only the protocol; the path and query string
-  // (code, state) come from the live request and are intentionally preserved.
-  const callbackUrl = new URL(request.url);
-  if (auth0.config.appBaseUrl) {
-    callbackUrl.protocol = new URL(auth0.config.appBaseUrl).protocol;
-  }
+  // The token-exchange redirect_uri is derived from this URL and must match the
+  // one handleLogin sent to /authorize (built from appBaseUrl). Behind a proxy,
+  // request.url can differ in scheme, host, or port, so take the origin from
+  // appBaseUrl and only the path + query (code, state) from the request.
+  // String concat, not new URL(path, base): a "//evil.com" path must not become the host.
+  const { pathname, search } = new URL(request.url);
+  const callbackUrl = auth0.config.appBaseUrl
+    ? new URL(`${new URL(auth0.config.appBaseUrl).origin}${pathname}${search}`)
+    : new URL(request.url);
 
   try {
     const result = await auth0.serverClient.completeInteractiveLogin<{

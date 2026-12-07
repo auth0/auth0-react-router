@@ -644,6 +644,98 @@ describe('handleCallback', () => {
     expect(receivedUrl.searchParams.get('state')).toBe('xyz');
   });
 
+  // https://github.com/auth0/auth0-react-router/issues/123
+  it('uses the appBaseUrl host when a proxy rewrites the Host header', async () => {
+    const completeInteractiveLogin = vi
+      .fn()
+      .mockResolvedValue({ appState: { returnTo: '/' } });
+    const auth0 = makeAuth0({
+      completeInteractiveLogin,
+      appBaseUrl: 'https://public.example.azurefd.net'
+    });
+
+    await handleCallback(
+      auth0,
+      makeRequest(
+        'https://internal.example.azurecontainerapps.io/auth/callback?code=abc&state=xyz'
+      )
+    );
+
+    const receivedUrl: URL = completeInteractiveLogin.mock.calls[0][0];
+    expect(receivedUrl.href).toBe(
+      'https://public.example.azurefd.net/auth/callback?code=abc&state=xyz'
+    );
+  });
+
+  it('uses the appBaseUrl port when the request arrives on a different port', async () => {
+    const completeInteractiveLogin = vi
+      .fn()
+      .mockResolvedValue({ appState: { returnTo: '/' } });
+    const auth0 = makeAuth0({
+      completeInteractiveLogin,
+      appBaseUrl: 'https://myapp.com'
+    });
+
+    await handleCallback(
+      auth0,
+      makeRequest('http://myapp.com:3000/auth/callback?code=abc&state=xyz')
+    );
+
+    const receivedUrl: URL = completeInteractiveLogin.mock.calls[0][0];
+    expect(receivedUrl.href).toBe(
+      'https://myapp.com/auth/callback?code=abc&state=xyz'
+    );
+  });
+
+  it('matches the redirect_uri that handleLogin sent to /authorize', async () => {
+    const startInteractiveLogin = vi
+      .fn()
+      .mockResolvedValue(new URL('https://test.auth0.com/authorize'));
+    const completeInteractiveLogin = vi
+      .fn()
+      .mockResolvedValue({ appState: { returnTo: '/' } });
+    const auth0 = makeAuth0({
+      startInteractiveLogin,
+      completeInteractiveLogin,
+      appBaseUrl: 'https://public.example.azurefd.net'
+    });
+
+    await handleLogin(
+      auth0,
+      makeRequest('http://internal.example.azurecontainerapps.io:8080/auth/login')
+    );
+    await handleCallback(
+      auth0,
+      makeRequest(
+        'http://internal.example.azurecontainerapps.io:8080/auth/callback?code=abc'
+      )
+    );
+
+    const authorizeRedirectUri =
+      startInteractiveLogin.mock.calls[0][0].authorizationParams.redirect_uri;
+    const receivedUrl: URL = completeInteractiveLogin.mock.calls[0][0];
+    receivedUrl.search = '';
+    expect(receivedUrl.href).toBe(authorizeRedirectUri);
+  });
+
+  it('keeps the appBaseUrl host when the request path starts with //', async () => {
+    const completeInteractiveLogin = vi
+      .fn()
+      .mockResolvedValue({ appState: { returnTo: '/' } });
+    const auth0 = makeAuth0({
+      completeInteractiveLogin,
+      appBaseUrl: 'https://myapp.com'
+    });
+
+    await handleCallback(
+      auth0,
+      makeRequest('https://myapp.com//evil.com/auth/callback?code=abc')
+    );
+
+    const receivedUrl: URL = completeInteractiveLogin.mock.calls[0][0];
+    expect(receivedUrl.host).toBe('myapp.com');
+  });
+
   it('does not alter the callback URL when appBaseUrl is not configured', async () => {
     const completeInteractiveLogin = vi
       .fn()
