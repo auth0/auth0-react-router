@@ -6,13 +6,18 @@ import type { Auth0Session } from '../../src/types/index.js';
 
 vi.mock('../../src/server/utils.js', () => ({
   getSession: vi.fn(),
+  getInstance: vi.fn(),
   _setAuth0Instance: vi.fn(),
   _initRequestCookieJar: vi.fn(),
   _drainRequestCookieJar: vi.fn()
 }));
 
 // Import after vi.mock so the module receives the mocked version
-import { getSession, _drainRequestCookieJar } from '../../src/server/utils.js';
+import {
+  getSession,
+  getInstance,
+  _drainRequestCookieJar
+} from '../../src/server/utils.js';
 import {
   auth0Middleware,
   defineRouteAuth,
@@ -22,6 +27,12 @@ import {
 
 const mockGetSession = vi.mocked(getSession);
 const mockDrainCookieJar = vi.mocked(_drainRequestCookieJar);
+const mockGetInstance = vi.mocked(getInstance);
+
+/** Points the mocked Auth0Server singleton at the given appBaseUrl. */
+function setAppBaseUrl(appBaseUrl: string | undefined) {
+  mockGetInstance.mockReturnValue({ config: { appBaseUrl } } as any);
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -67,6 +78,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   // Default: no cookies to forward
   mockDrainCookieJar.mockReturnValue([]);
+  setAppBaseUrl('http://localhost:3000');
   delete process.env['AUTH0_LOGIN_PATH'];
 });
 
@@ -268,6 +280,41 @@ describe('defineRouteAuth — unauthenticated', () => {
     const location = (err as Response).headers.get('Location')!;
     expect(location).toContain('prompt=login');
     expect(location).toContain('returnTo=');
+  });
+});
+
+// ─── defineRouteAuth — appBaseUrl with a path prefix ─────────────────────────
+//
+// React Router does not prepend basename to a relative redirect thrown from
+// middleware on a document request, so the SDK must send an absolute URL.
+
+describe('defineRouteAuth — appBaseUrl with a path prefix', () => {
+  it('redirects to the login route under the prefix, with returnTo relative to the app root', async () => {
+    setAppBaseUrl('https://x.com/app');
+    mockGetSession.mockResolvedValue(null);
+    const {
+      middleware: [mw]
+    } = defineRouteAuth();
+    const args = makeArgs('https://x.com/app/dashboard?tab=1');
+
+    const err = await mw(args, makeNext()).catch(e => e);
+    expect(err).toBeInstanceOf(Response);
+    expect((err as Response).headers.get('Location')).toBe(
+      'https://x.com/app/auth/login?returnTo=%2Fdashboard%3Ftab%3D1'
+    );
+  });
+
+  it('keeps the relative login path when appBaseUrl has no prefix', async () => {
+    mockGetSession.mockResolvedValue(null);
+    const {
+      middleware: [mw]
+    } = defineRouteAuth();
+    const args = makeArgs('http://localhost:3000/dashboard');
+
+    const err = await mw(args, makeNext()).catch(e => e);
+    expect((err as Response).headers.get('Location')).toBe(
+      '/auth/login?returnTo=%2Fdashboard'
+    );
   });
 });
 

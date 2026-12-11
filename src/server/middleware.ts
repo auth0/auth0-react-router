@@ -12,9 +12,11 @@ import {
 import { getClaims } from './api.js';
 import {
   getSession,
+  getInstance,
   _initRequestCookieJar,
   _drainRequestCookieJar
 } from './utils.js';
+import { buildLoginRedirect } from './app-url.js';
 import type { Auth0Session, Auth0User, JWTClaims } from '../types/index.js';
 import type { RequireClaimsOptions } from './api.js';
 
@@ -343,17 +345,7 @@ export function defineRouteAuth(opts?: DefineRouteAuthOptions): {
 
         // ── Unauthenticated → redirect to login ──────────────────────────────
         if (!session) {
-          const { pathname, search } = new URL(request.url);
-          const returnTo = pathname + search;
-          const loginPath = process.env['AUTH0_LOGIN_PATH'] ?? '/auth/login';
-          // Dummy base lets URL parse relative loginPath values.
-          // searchParams.set handles the case where loginPath already has a query string.
-          const loginUrl = new URL(loginPath, 'http://x');
-          loginUrl.searchParams.set('returnTo', returnTo);
-          throw new Response(null, {
-            status: 302,
-            headers: { Location: loginUrl.pathname + loginUrl.search }
-          });
+          throw buildLoginRedirect(request, getInstance().config.appBaseUrl);
         }
 
         // ── Role check → 403 ─────────────────────────────────────────────────
