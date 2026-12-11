@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { useNavigate, useRouteLoaderData } from 'react-router';
+import { useHref, useNavigate, useRouteLoaderData } from 'react-router';
 import { Auth0Context } from './auth0-context.js';
 import type {
   Auth0ContextValue,
@@ -27,6 +27,12 @@ function SsrAuth0Provider({ children }: Auth0ProviderProps) {
   const session = rootData?.session ?? null;
   const user = session?.user ?? null;
 
+  // useHref adds the router basename, so apps hosted under a sub-path
+  // (basename '/app') reach /app/auth/login. window.location.href and
+  // form.action below bypass the router and would otherwise drop it.
+  const loginHref = useHref('/auth/login');
+  const logoutHref = useHref('/auth/logout');
+
   // Full page navigation — must not use React Router's navigate() because:
   // 1. The /auth/login loader returns a 302 redirect to Auth0 (external URL).
   // 2. It sets a transaction cookie via Set-Cookie that client-side fetch ignores.
@@ -35,10 +41,10 @@ function SsrAuth0Provider({ children }: Auth0ProviderProps) {
   const loginWithRedirect = useCallback(
     ({ returnTo }: { returnTo?: string } = {}) => {
       window.location.href = returnTo
-        ? `/auth/login?returnTo=${encodeURIComponent(returnTo)}`
-        : '/auth/login';
+        ? `${loginHref}?returnTo=${encodeURIComponent(returnTo)}`
+        : loginHref;
     },
-    []
+    [loginHref]
   );
 
   // Programmatic form POST — logout must be POST (GET logout can be triggered
@@ -50,12 +56,12 @@ function SsrAuth0Provider({ children }: Auth0ProviderProps) {
       const form = document.createElement('form');
       form.method = 'post';
       form.action = returnTo
-        ? `/auth/logout?returnTo=${encodeURIComponent(returnTo)}`
-        : '/auth/logout';
+        ? `${logoutHref}?returnTo=${encodeURIComponent(returnTo)}`
+        : logoutHref;
       document.body.appendChild(form);
       form.submit();
     },
-    []
+    [logoutHref]
   );
 
   // Not available in SSR mode. Deferred to Phase 2 (Token Mediating).

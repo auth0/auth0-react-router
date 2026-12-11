@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { Auth0Provider } from '../../src/client/Auth0Provider.js';
 import { useAuth0 } from '../../src/client/use-auth0.js';
 import { createMockUser } from '../../src/testing/index.js';
@@ -27,7 +28,8 @@ const MOCK_USER = createMockUser();
 function renderSsrProvider(
   session: { user: ReturnType<typeof createMockUser> } | null = {
     user: MOCK_USER
-  }
+  },
+  { basename }: { basename?: string } = {}
 ) {
   mockRouteLoaderData.mockReturnValue({ session });
 
@@ -38,10 +40,13 @@ function renderSsrProvider(
     return null;
   }
 
+  // A real router so useHref resolves the basename as it does in an app.
   render(
-    <Auth0Provider>
-      <Consumer />
-    </Auth0Provider>
+    <MemoryRouter basename={basename} initialEntries={[basename ?? '/']}>
+      <Auth0Provider>
+        <Consumer />
+      </Auth0Provider>
+    </MemoryRouter>
   );
 
   return { getCtx: () => ctx };
@@ -103,6 +108,29 @@ describe('SSR Auth0Provider — logout', () => {
     expect(form.method).toBe('post');
     expect(form.action).toContain('/auth/logout?returnTo=');
     expect(submitSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ─── React Router basename ───────────────────────────────────────────────────
+
+describe('SSR Auth0Provider — basename', () => {
+  afterEach(() => {
+    document.body.querySelectorAll('form').forEach(f => f.remove());
+  });
+
+  it('adds the basename to the login URL', () => {
+    const { getCtx } = renderSsrProvider(undefined, { basename: '/app' });
+    getCtx().loginWithRedirect({ returnTo: '/dashboard' });
+    expect(window.location.pathname).toBe('/app/auth/login');
+    expect(window.location.search).toBe('?returnTo=%2Fdashboard');
+  });
+
+  it('adds the basename to the logout form action', () => {
+    vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {});
+    const { getCtx } = renderSsrProvider(undefined, { basename: '/app' });
+    getCtx().logout();
+    const form = document.body.querySelector('form')!;
+    expect(new URL(form.action).pathname).toBe('/app/auth/logout');
   });
 });
 
