@@ -54,7 +54,7 @@ jobs:
       - id: tag_exists
         uses: ./.github/actions/tag-exists
         with:
-          tag: ${{ steps.get_version.outputs.version }}
+          tag: v${{ steps.get_version.outputs.version }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - if: steps.tag_exists.outputs.exists == 'true'
