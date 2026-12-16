@@ -12,7 +12,6 @@ export default defineConfig({
   dts: true,
   clean: true,
   external: [
-    '@auth0/auth0-api-js',
     '@auth0/auth0-server-js',
     '@auth0/auth0-spa-js',
     'cookie',

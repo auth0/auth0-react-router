@@ -5,7 +5,6 @@ import {
   SessionExpiredError,
   MissingSessionError,
   TokenError,
-  BearerTokenError,
   CallbackError,
   InsufficientScopeError,
   ConfigurationError
@@ -69,18 +68,6 @@ describe('Auth0Error subclasses', () => {
     it('has the correct statusCode', () => expect(err.statusCode).toBe(401));
     it('is instanceof TokenError', () =>
       expect(err instanceof TokenError).toBe(true));
-    it('is instanceof Auth0Error', () =>
-      expect(err instanceof Auth0Error).toBe(true));
-  });
-
-  describe('BearerTokenError', () => {
-    const err = new BearerTokenError('invalid bearer token');
-
-    it('has the correct code', () =>
-      expect(err.code).toBe('bearer_token_error'));
-    it('has the correct statusCode', () => expect(err.statusCode).toBe(401));
-    it('is instanceof BearerTokenError', () =>
-      expect(err instanceof BearerTokenError).toBe(true));
     it('is instanceof Auth0Error', () =>
       expect(err instanceof Auth0Error).toBe(true));
   });

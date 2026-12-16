@@ -152,21 +152,3 @@ export function createMockLoader<T>(
 ): (args: { request: Request }) => Promise<T> {
   return ({ request }) => loader({ request, session: opts.session ?? null });
 }
-
-/**
- * Creates a Request pre-populated with an Authorization: Bearer header.
- * Use this to test API protection routes without a real token.
- *
- * @example
- * const req = createMockBearerRequest('http://localhost/api/data');
- * const claims = await requireClaims(req);
- */
-export function createMockBearerRequest(
-  url: string,
-  opts: { token?: string; init?: RequestInit } = {}
-): Request {
-  const token = opts.token ?? 'mock-bearer-token';
-  const headers = new Headers(opts.init?.headers);
-  headers.set('Authorization', `Bearer ${token}`);
-  return new Request(url, { ...opts.init, headers });
-}

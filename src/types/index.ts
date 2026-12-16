@@ -56,19 +56,3 @@ export interface Auth0ContextValue {
   logout: (opts?: { returnTo?: string }) => void;
   getAccessToken: () => Promise<string>;
 }
-
-// ─── API protection ───────────────────────────────────────────────────────────
-
-/**
- * Validated claims from a Bearer token.
- * Used in API protection routes (Resource Server).
- */
-export interface JWTClaims {
-  sub: string;
-  iss: string;
-  aud: string | string[];
-  exp: number;
-  iat: number;
-  scope?: string;
-  [key: string]: unknown;
-}

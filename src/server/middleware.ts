@@ -9,14 +9,12 @@ import {
   ConfigurationError,
   InsufficientScopeError
 } from '../errors/index.js';
-import { getClaims } from './api.js';
 import {
   getSession,
   _initRequestCookieJar,
   _drainRequestCookieJar
 } from './utils.js';
-import type { Auth0Session, Auth0User, JWTClaims } from '../types/index.js';
-import type { RequireClaimsOptions } from './api.js';
+import type { Auth0Session, Auth0User } from '../types/index.js';
 
 /** The context object available in middleware and loader functions. @internal */
 type MiddlewareContext = Parameters<MiddlewareFunction<Response>>[0]['context'];
@@ -38,7 +36,7 @@ function createContextSafe<T>(defaultValue: T): RouterContext<T> {
 function assertMiddlewareSupported(): void {
   if (typeof createContext !== 'function') {
     throw new ConfigurationError(
-      'auth0Middleware, bearerTokenMiddleware and defineRouteAuth require React Router >= 7.9.0. ' +
+      'auth0Middleware and defineRouteAuth require React Router >= 7.9.0. ' +
         'Please upgrade: npm install react-router@latest'
     );
   }
@@ -74,24 +72,6 @@ export const auth0SessionContext = createContextSafe<
 export const auth0UserContext = createContextSafe<Auth0User | null | undefined>(
   undefined
 );
-
-/**
- * React Router context key for validated Bearer token claims.
- *
- * Default value is `undefined` (not set). After bearerTokenMiddleware runs:
- *   - `null`       → request has no valid Bearer token
- *   - `JWTClaims`  → token was present and valid
- *
- * @example
- * // app/routes/api.users.ts
- * import { auth0ClaimsContext } from '@auth0/auth0-react-router/server';
- * export function loader({ context }) {
- *   const claims = context.get(auth0ClaimsContext);
- * }
- */
-export const auth0ClaimsContext = createContextSafe<
-  JWTClaims | null | undefined
->(undefined);
 
 // ─── auth0Middleware ───────────────────────────────────────────────────────────
 
@@ -152,107 +132,6 @@ export const auth0Middleware: MiddlewareFunction<Response> = async (
   }
   return forwarded;
 };
-
-// ─── bearerTokenMiddleware ────────────────────────────────────────────────────
-
-/**
- * React Router middleware that validates the Bearer token once per request
- * and stores the resulting claims in the router context.
- *
- * Place this on any route tree that serves as a resource server (API routes).
- * Loaders in the tree can then read claims via `context.get(auth0ClaimsContext)`
- * or use `requireClaimsFromContext` / `getClaimsFromContext` without
- * re-verifying the token on every loader call.
- *
- * This middleware does NOT throw when the token is absent or invalid — it sets
- * claims to `null`. Use `requireClaimsFromContext` inside individual loaders
- * to enforce authentication.
- *
- * Requires React Router >= 7.9.0.
- *
- * @example
- * // app/routes.ts
- * import { bearerTokenMiddleware } from '@auth0/auth0-react-router/server';
- *
- * export default [
- *   {
- *     path: '/api',
- *     middleware: [bearerTokenMiddleware],
- *     children: [...apiRoutes],
- *   },
- * ];
- */
-export const bearerTokenMiddleware: MiddlewareFunction<Response> = async (
-  { request, context },
-  next
-) => {
-  assertMiddlewareSupported();
-  const claims = await getClaims(request);
-  context.set(auth0ClaimsContext, claims);
-  return next();
-};
-
-// ─── Context helpers ──────────────────────────────────────────────────────────
-
-/**
- * Returns validated JWT claims from the router context, or null if
- * no valid Bearer token was present. Normalises the `undefined` default
- * (middleware not mounted) to `null`.
- *
- * Requires `bearerTokenMiddleware` to be mounted on a parent route.
- */
-export function getClaimsFromContext(
-  context: MiddlewareContext
-): JWTClaims | null {
-  assertMiddlewareSupported();
-  return context.get(auth0ClaimsContext) ?? null;
-}
-
-/**
- * Returns validated JWT claims from the router context.
- *
- * Throws a `Response` (401 or 403 JSON) that React Router forwards directly
- * to the client — no try/catch needed in the loader.
- *
- * Synchronous — the token was already verified by `bearerTokenMiddleware`,
- * so no JWT re-verification or network call is made.
- *
- * Requires `bearerTokenMiddleware` to be mounted on a parent route.
- *
- * @throws {Response} 401 — no valid Bearer token in context
- * @throws {Response} 403 — token valid but missing required scope
- *
- * @example
- * export async function loader({ context }: LoaderFunctionArgs) {
- *   const claims = requireClaimsFromContext(context, { scope: 'read:users' });
- *   return { sub: claims.sub };
- * }
- */
-export function requireClaimsFromContext(
-  context: MiddlewareContext,
-  opts?: RequireClaimsOptions
-): JWTClaims {
-  assertMiddlewareSupported();
-  const claims = context.get(auth0ClaimsContext);
-  if (!claims)
-    throw new Response(
-      JSON.stringify({ error: 'bearer_token_error', error_description: 'No Bearer token found in Authorization header' }),
-      { status: 401, headers: { 'Content-Type': 'application/json' } }
-    );
-
-  if (opts?.scope) {
-    const required = Array.isArray(opts.scope) ? opts.scope : [opts.scope];
-    const tokenScopes = claims.scope?.trim().split(/\s+/) ?? [];
-    if (!required.every(s => tokenScopes.includes(s))) {
-      throw new Response(
-        JSON.stringify({ error: 'insufficient_scope', error_description: `Required scope(s): ${required.join(', ')}` }),
-        { status: 403, headers: { 'Content-Type': 'application/json' } }
-      );
-    }
-  }
-
-  return claims;
-}
 
 // ─── Context helpers (internal) ───────────────────────────────────────────────
 
