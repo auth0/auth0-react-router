@@ -5,6 +5,7 @@ import {
 import { Auth0Error, CallbackError } from '../errors/index.js';
 import type { Auth0Server } from './auth0-server.js';
 import type { Auth0User } from '../types/index.js';
+import { getBasePath, toAppRedirect, toAppUrl } from './app-url.js';
 
 // ─── Option types ─────────────────────────────────────────────────────────────
 
@@ -12,6 +13,8 @@ export interface HandleLoginOptions {
   /**
    * Where to send the user after a successful login.
    * Falls back to the `returnTo` query parameter on the request URL, then '/'.
+   * A path relative to the app root, like React Router paths: when the app is
+   * hosted under a sub-path, do not include the base path.
    */
   returnTo?: string;
 
@@ -120,7 +123,8 @@ export async function handleLogin(
     {
       appState: { returnTo },
       authorizationParams: {
-        redirect_uri: new URL('/auth/callback', appBaseUrl).toString(),
+        // Keeps any path prefix on appBaseUrl, e.g. https://x.com/app/auth/callback.
+        redirect_uri: toAppUrl('/auth/callback', appBaseUrl),
         ...options.authorizationParams
       }
     },
@@ -167,6 +171,8 @@ export async function handleCallback(
   // one handleLogin sent to /authorize (built from appBaseUrl). Behind a proxy,
   // request.url can differ in scheme, host, or port, so take the origin from
   // appBaseUrl and only the path + query (code, state) from the request.
+  // When the app is hosted under a sub-path, the request path already includes
+  // it (/app/auth/callback), so this matches handleLogin's redirect_uri.
   // String concat, not new URL(path, base): a "//evil.com" path must not become the host.
   const { pathname, search } = new URL(request.url);
   const callbackUrl = auth0.config.appBaseUrl
@@ -198,7 +204,9 @@ export async function handleCallback(
   const candidate = appState?.returnTo ?? options.returnTo ?? '/';
   const returnTo = isSafeRelativeUrl(candidate) ? candidate : '/';
 
-  const headers = new Headers({ Location: returnTo });
+  const headers = new Headers({
+    Location: toAppRedirect(returnTo, auth0.config.appBaseUrl)
+  });
   drainCookies(cookieJar, headers);
 
   return new Response(null, { status: 302, headers });
@@ -232,9 +240,10 @@ export async function handleLogout(
   const cookieJar = new Response();
   const storeOptions = { request, response: cookieJar };
 
-  // returnTo: explicit option > query param on the logout URL > app origin.
+  // returnTo: explicit option > query param on the logout URL > app base URL.
   // Query-string returnTo is validated as a relative path (same rules as login)
-  // and resolved against the app origin before being forwarded to Auth0.
+  // and resolved against the app base URL (origin + any path prefix) before
+  // being forwarded to Auth0.
   // This prevents open redirects: only paths on the same domain are accepted.
   //
   // options.returnTo is intentionally NOT run through isSafeRelativeUrl: logout
@@ -247,9 +256,9 @@ export async function handleLogout(
   const returnTo =
     options.returnTo ??
     (queryReturnTo && isSafeRelativeUrl(queryReturnTo)
-      ? new URL(appBaseUrl).origin + queryReturnTo
+      ? toAppUrl(queryReturnTo, appBaseUrl)
       : null) ??
-    new URL(appBaseUrl).origin;
+    new URL(appBaseUrl).origin + getBasePath(appBaseUrl);
 
   const logoutUrl = await auth0.serverClient.logout({ returnTo }, storeOptions);
 

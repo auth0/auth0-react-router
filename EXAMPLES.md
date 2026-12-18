@@ -15,6 +15,7 @@
 - [SPA mode](#spa-mode)
 - [Protecting API routes with Bearer tokens](#protecting-api-routes-with-bearer-tokens)
 - [Back-channel logout](#back-channel-logout)
+- [Hosting under a sub-path](#hosting-under-a-sub-path)
 - [Testing authenticated flows](#testing-authenticated-flows)
 - [Key behaviors](#key-behaviors)
 
@@ -599,6 +600,39 @@ export const auth0 = new Auth0Server({
 
 With a `sessionStore` configured, `handleBackchannelLogout` returns 204 on success and
 the matching session is deleted from your store immediately.
+
+## Hosting under a sub-path
+
+To serve your app under a path such as `https://example.com/app`, set the same prefix in
+React Router and in `AUTH0_APP_BASE_URL`:
+
+```ts
+// react-router.config.ts
+import type { Config } from '@react-router/dev/config';
+
+export default { basename: '/app' } satisfies Config;
+```
+
+```sh
+AUTH0_APP_BASE_URL=https://example.com/app
+```
+
+The SDK reads the prefix from `AUTH0_APP_BASE_URL`, so it is required for sub-path hosting.
+With it set:
+
+- The login callback is `https://example.com/app/auth/callback`. Add it to **Allowed Callback URLs**.
+- Logout returns to `https://example.com/app` by default. Add it to **Allowed Logout URLs**.
+- `requireSession`, `defineRouteAuth`, `loginWithRedirect` and `logout` all stay under `/app`.
+
+Write `returnTo` paths relative to the app root, without the prefix, the same way you write
+`<Link to>` paths. The same applies to `AUTH0_LOGIN_PATH`.
+
+```tsx
+loginWithRedirect({ returnTo: '/dashboard' }); // lands on https://example.com/app/dashboard
+```
+
+The prefix must reach your server. A reverse proxy that strips `/app` before forwarding the
+request is not supported.
 
 ## Testing authenticated flows
 

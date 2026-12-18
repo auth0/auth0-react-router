@@ -515,3 +515,53 @@ describe('createApiClient', () => {
     expect(headers.get('X-Custom')).toBe('from-array');
   });
 });
+
+// ─── requireSession with an appBaseUrl path prefix ────────────────────────────
+
+describe('requireSession — appBaseUrl with a path prefix', () => {
+  async function loginLocation(url: string, opts?: { returnTo?: string }) {
+    const auth0 = makeAuth0({ sessionData: undefined });
+    (auth0.config as { appBaseUrl?: string }).appBaseUrl = 'https://x.com/app';
+    _setAuth0Instance(auth0);
+    const err = await requireSession(makeRequest(url), opts).catch(e => e);
+    expect(err).toBeInstanceOf(Response);
+    return (err as Response).headers.get('Location');
+  }
+
+  it('redirects to the login route under the prefix, with returnTo relative to the app root', async () => {
+    expect(await loginLocation('https://x.com/app/dashboard?tab=1')).toBe(
+      'https://x.com/app/auth/login?returnTo=%2Fdashboard%3Ftab%3D1'
+    );
+  });
+
+  it('uses / as returnTo for the app root', async () => {
+    expect(await loginLocation('https://x.com/app')).toBe(
+      'https://x.com/app/auth/login?returnTo=%2F'
+    );
+  });
+
+  it('matches the prefix case-insensitively, like React Router', async () => {
+    expect(await loginLocation('https://x.com/APP/dashboard')).toBe(
+      'https://x.com/app/auth/login?returnTo=%2Fdashboard'
+    );
+  });
+
+  it('only strips the prefix on a path segment boundary', async () => {
+    expect(await loginLocation('https://x.com/application')).toBe(
+      'https://x.com/app/auth/login?returnTo=%2Fapplication'
+    );
+  });
+
+  it('keeps an explicit returnTo as given', async () => {
+    expect(
+      await loginLocation('https://x.com/app/dashboard', { returnTo: '/settings' })
+    ).toBe('https://x.com/app/auth/login?returnTo=%2Fsettings');
+  });
+
+  it('adds the prefix to AUTH0_LOGIN_PATH', async () => {
+    vi.stubEnv('AUTH0_LOGIN_PATH', '/login');
+    expect(await loginLocation('https://x.com/app/dashboard')).toBe(
+      'https://x.com/app/login?returnTo=%2Fdashboard'
+    );
+  });
+});

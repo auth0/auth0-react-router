@@ -1434,3 +1434,126 @@ describe('stripIdTokenClaims', () => {
     expect(user).toEqual(original);
   });
 });
+
+// ─── appBaseUrl with a path prefix ────────────────────────────────────────────
+//
+// App hosted under a sub-path: appBaseUrl https://x.com/app, React Router
+// basename '/app'. Paths the SDK stores (returnTo) are relative to the app
+// root; the prefix is added only when building URLs.
+
+describe('appBaseUrl with a path prefix', () => {
+  const APP = 'https://x.com/app';
+
+  describe('handleLogin', () => {
+    it.each([APP, `${APP}/`])(
+      'keeps the prefix in redirect_uri (appBaseUrl %s)',
+      async appBaseUrl => {
+        const startInteractiveLogin = vi
+          .fn()
+          .mockResolvedValue(new URL('https://test.auth0.com/authorize'));
+        const auth0 = makeAuth0({ startInteractiveLogin, appBaseUrl });
+
+        await handleLogin(auth0, makeRequest(`${APP}/auth/login`));
+
+        expect(startInteractiveLogin).toHaveBeenCalledWith(
+          expect.objectContaining({
+            authorizationParams: expect.objectContaining({
+              redirect_uri: 'https://x.com/app/auth/callback'
+            })
+          }),
+          expect.any(Object)
+        );
+      }
+    );
+  });
+
+  describe('handleCallback', () => {
+    it('exchanges the code with the same URL handleLogin sent as redirect_uri', async () => {
+      const completeInteractiveLogin = vi
+        .fn()
+        .mockResolvedValue({ appState: { returnTo: '/dashboard' } });
+      const auth0 = makeAuth0({ completeInteractiveLogin, appBaseUrl: APP });
+
+      await handleCallback(
+        auth0,
+        makeRequest(`${APP}/auth/callback?code=c&state=s`)
+      );
+
+      const url = completeInteractiveLogin.mock.calls[0][0] as URL;
+      expect(url.href).toBe('https://x.com/app/auth/callback?code=c&state=s');
+    });
+
+    it('redirects to returnTo under the prefix, as an absolute URL', async () => {
+      const auth0 = makeAuth0({ appBaseUrl: APP });
+
+      const res = await handleCallback(
+        auth0,
+        makeRequest(`${APP}/auth/callback?code=c&state=s`)
+      );
+
+      // Absolute, so React Router does not prepend basename a second time.
+      expect(res.headers.get('Location')).toBe('https://x.com/app/dashboard');
+    });
+
+    it('redirects to the app root when there is no returnTo', async () => {
+      const completeInteractiveLogin = vi.fn().mockResolvedValue({ appState: {} });
+      const auth0 = makeAuth0({ completeInteractiveLogin, appBaseUrl: APP });
+
+      const res = await handleCallback(
+        auth0,
+        makeRequest(`${APP}/auth/callback?code=c&state=s`)
+      );
+
+      expect(res.headers.get('Location')).toBe('https://x.com/app');
+    });
+
+    it('falls back to the app root for an unsafe returnTo', async () => {
+      const completeInteractiveLogin = vi
+        .fn()
+        .mockResolvedValue({ appState: { returnTo: '//evil.com' } });
+      const auth0 = makeAuth0({ completeInteractiveLogin, appBaseUrl: APP });
+
+      const res = await handleCallback(
+        auth0,
+        makeRequest(`${APP}/auth/callback?code=c&state=s`)
+      );
+
+      expect(res.headers.get('Location')).toBe('https://x.com/app');
+    });
+  });
+
+  describe('handleLogout', () => {
+    async function logoutReturnTo(url: string, options = {}) {
+      const logout = vi
+        .fn()
+        .mockResolvedValue(new URL('https://test.auth0.com/v2/logout'));
+      const auth0 = makeAuth0({ logout, appBaseUrl: APP });
+      await handleLogout(auth0, makeRequest(url, { method: 'POST' }), options);
+      return logout.mock.calls[0][0].returnTo as string;
+    }
+
+    it('defaults returnTo to the app base URL, keeping the prefix', async () => {
+      expect(await logoutReturnTo(`${APP}/auth/logout`)).toBe('https://x.com/app');
+    });
+
+    it('resolves a query-string returnTo under the prefix', async () => {
+      expect(await logoutReturnTo(`${APP}/auth/logout?returnTo=/goodbye`)).toBe(
+        'https://x.com/app/goodbye'
+      );
+    });
+
+    it('falls back to the app base URL for an unsafe query-string returnTo', async () => {
+      expect(
+        await logoutReturnTo(`${APP}/auth/logout?returnTo=//evil.com`)
+      ).toBe('https://x.com/app');
+    });
+
+    it('passes an explicit options.returnTo through unchanged', async () => {
+      expect(
+        await logoutReturnTo(`${APP}/auth/logout`, {
+          returnTo: 'https://x.com/elsewhere'
+        })
+      ).toBe('https://x.com/elsewhere');
+    });
+  });
+});

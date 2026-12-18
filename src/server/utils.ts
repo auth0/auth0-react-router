@@ -11,6 +11,7 @@ import type {
 } from '../types/index.js';
 import { MissingSessionError, TokenError } from '../errors/index.js';
 import { Auth0Server } from './auth0-server.js';
+import { buildLoginRedirect } from './app-url.js';
 
 // ─── Request-scoped cookie jar ────────────────────────────────────────────────
 //
@@ -98,8 +99,9 @@ function toAuth0Session(data: SessionData, domain: string): Auth0Session {
 
 export interface RequireSessionOptions {
   /**
-   * URL to send the user to after a successful login.
-   * Defaults to the current request pathname.
+   * Path to send the user to after a successful login, relative to the app
+   * root (do not include the base path when the app is hosted under a sub-path).
+   * Defaults to the current request path and query.
    */
   returnTo?: string;
 }
@@ -147,17 +149,11 @@ export async function requireSession(
   const session = await getSession(request);
 
   if (!session) {
-    const { pathname, search } = new URL(request.url);
-    const returnTo = opts?.returnTo ?? pathname + search;
-    const loginPath = process.env['AUTH0_LOGIN_PATH'] ?? '/auth/login';
-    // Use a dummy base so URL can parse relative loginPath values.
-    // searchParams.set handles the case where loginPath already has a query string.
-    const loginUrl = new URL(loginPath, 'http://x');
-    loginUrl.searchParams.set('returnTo', returnTo);
-    throw new Response(null, {
-      status: 302,
-      headers: { Location: loginUrl.pathname + loginUrl.search }
-    });
+    throw buildLoginRedirect(
+      request,
+      getInstance().config.appBaseUrl,
+      opts?.returnTo
+    );
   }
 
   return session;
