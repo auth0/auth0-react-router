@@ -13,7 +13,7 @@
 - [Updating and deleting session data](#updating-and-deleting-session-data)
 - [Organizations](#organizations)
 - [SPA mode](#spa-mode)
-- [Protecting API routes with Bearer tokens](#protecting-api-routes-with-bearer-tokens)
+- [Protecting API routes](#protecting-api-routes)
 - [Back-channel logout](#back-channel-logout)
 - [Testing authenticated flows](#testing-authenticated-flows)
 - [Key behaviors](#key-behaviors)
@@ -244,7 +244,6 @@ Error classes exported from `@auth0/auth0-react-router/errors`:
 | `SessionExpiredError` | `session_expired` | 401 |
 | `MissingSessionError` | `missing_session` | 401 |
 | `TokenError` | `token_error` | 401 |
-| `BearerTokenError` | `bearer_token_error` | 401 |
 | `CallbackError` | `callback_error` | 400 |
 | `InsufficientScopeError` | `insufficient_scope` | 403 |
 | `ConfigurationError` | `configuration_error` | 500 |
@@ -451,67 +450,70 @@ function CallApi() {
 }
 ```
 
-## Protecting API routes with Bearer tokens
+## Protecting API routes
 
-React Router loaders and actions can also serve as API endpoints called by mobile apps,
-SPAs, or other services using a Bearer JWT.
-
-**Single route — `requireClaims`:**
+Resource routes that your own frontend calls with `fetch` are protected by the same session
+cookie as your pages. The browser sends it with every same-origin request, so no token handling
+is needed. Use `getUser` and return a `401` yourself. `requireUser` redirects to the login page,
+and `fetch` follows that redirect, so the call fails instead of returning a clear `401`:
 
 ```ts
-import { requireClaims } from '@auth0/auth0-react-router/server';
+// app/routes/api.orders.ts
+import { getUser } from '@auth0/auth0-react-router/server';
 
 export async function loader({ request }) {
-  const claims = await requireClaims(request, { scope: 'read:orders' });
-  //   no token      → 401 { "error": "bearer_token_error", ... }
-  //   missing scope → 403 { "error": "insufficient_scope", ... }
+  const user = await getUser(request);
+  if (!user) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  return Response.json(await getOrders(user.sub));
+}
+```
+
+`getUser` reads the session cookie, so it needs the full session setup: `AUTH0_DOMAIN`,
+`AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET` and `AUTH0_SESSION_SECRET`. Without them it throws a
+`ConfigurationError`.
+
+**Routes called with an access token** — this SDK does not verify Bearer tokens. If other
+clients, such as a mobile app or another service, call your routes with an access token, verify
+it with [`@auth0/auth0-api-js`](https://www.npmjs.com/package/@auth0/auth0-api-js). This needs
+only `AUTH0_DOMAIN` and `AUTH0_AUDIENCE`:
+
+```sh
+npm install @auth0/auth0-api-js
+```
+
+```ts
+// app/routes/api.orders.ts
+import { ApiClient, VerifyAccessTokenError } from '@auth0/auth0-api-js';
+
+const apiClient = new ApiClient({
+  domain: process.env.AUTH0_DOMAIN!,
+  audience: process.env.AUTH0_AUDIENCE!,
+});
+
+export async function loader({ request }) {
+  const accessToken = request.headers.get('Authorization')?.match(/^Bearer (.+)$/i)?.[1];
+  if (!accessToken) return Response.json({ error: 'unauthorized' }, { status: 401 });
+
+  let claims;
+  try {
+    claims = await apiClient.verifyAccessToken({ accessToken });
+  } catch (err) {
+    if (err instanceof VerifyAccessTokenError) {
+      return Response.json({ error: 'invalid_token' }, { status: 401 });
+    }
+    throw err;
+  }
+
+  const scopes = typeof claims.scope === 'string' ? claims.scope.split(' ') : [];
+  if (!scopes.includes('read:orders')) {
+    return Response.json({ error: 'insufficient_scope' }, { status: 403 });
+  }
   return Response.json(await getOrders(claims.sub));
 }
 ```
 
-Use `getClaims` when you want to handle the unauthenticated case yourself:
-
-```ts
-import { getClaims } from '@auth0/auth0-react-router/server';
-
-export async function loader({ request }) {
-  const claims = await getClaims(request);
-  if (!claims) return Response.json({ public: true });
-  return Response.json({ user: claims.sub });
-}
-```
-
-**Shared parent route — `bearerTokenMiddleware`:**
-
-Verify the token once in a parent route and read it from context in child loaders,
-avoiding repeated JWKS calls:
-
-```ts
-// app/routes.ts
-import { route } from '@react-router/dev/routes';
-import { bearerTokenMiddleware } from '@auth0/auth0-react-router/server';
-
-export default [
-  route('api/*', 'routes/api.$.tsx', {
-    middleware: [bearerTokenMiddleware],
-  }),
-];
-
-// app/routes/api.users.ts
-import { requireClaimsFromContext } from '@auth0/auth0-react-router/server';
-
-export async function loader({ context }) {
-  const claims = requireClaimsFromContext(context, { scope: 'read:users' });
-  return Response.json(await getUsers());
-}
-```
-
-Two environment variables are required — no client secret or session config needed:
-
-```sh
-AUTH0_DOMAIN=your-tenant.auth0.com
-AUTH0_AUDIENCE=https://your-api-identifier
-```
+`verifyAccessToken` checks the signature, issuer, audience and expiry. It does not check scopes,
+so check them yourself as shown.
 
 ## Back-channel logout
 
@@ -622,18 +624,6 @@ it('returns user data when authenticated', async () => {
 });
 ```
 
-**Mocking Bearer token routes:**
-
-```ts
-import { createMockBearerRequest } from '@auth0/auth0-react-router/testing';
-
-it('returns 401 when token is missing', async () => {
-  const request = createMockBearerRequest(); // no token
-  const response = await loader({ request });
-  expect(response.status).toBe(401);
-});
-```
-
 **Wrapping components in a mock provider:**
 
 ```tsx
@@ -678,9 +668,6 @@ it('shows user name when signed in', () => {
 - **`deleteSession` footgun:** returning `deleteSession` directly from a protected loader
   or action causes a redirect loop because the new request hits the same protection check
   on a blank session. Always pass `{ redirectTo }` pointing to a public page.
-
-- **API routes need `AUTH0_AUDIENCE`:** without it, tokens are opaque JWE and cannot be
-  validated by `getClaims` or `requireClaims`. Set `AUTH0_AUDIENCE` to your API identifier.
 
 - **Hybrid mode is not supported:** do not set both `AUTH0_*` and `VITE_*` env vars at
   the same time. The app runs in one mode only: SSR (`AUTH0_*`) or SPA (`VITE_*`).
