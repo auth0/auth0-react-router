@@ -26,7 +26,6 @@ with the rest of the Auth0 ecosystem.</p>
 <li><a href="#protecting-routes">Protecting routes</a></li>
 <li><a href="#calling-apis-with-access-tokens">Calling APIs with access tokens</a></li>
 <li><a href="#spa-mode">SPA mode</a></li>
-<li><a href="#api-resource-server">API resource server</a></li>
 <li><a href="#known-limitations">Known limitations</a></li>
 <li><a href="#security-considerations">Security considerations</a></li>
 <li><a href="media/EXAMPLES.md">Examples</a></li>
@@ -123,7 +122,8 @@ individual handlers (<code>handleLogin</code>, <code>handleCallback</code>, <cod
 authenticated.</li>
 <li><code>defineRouteAuth</code> middleware enforces role-based access at the route level and stores the
 authenticated user in React Router context for downstream loaders.</li>
-<li><code>requireClaims</code> and <code>bearerTokenMiddleware</code> protect API routes that expect a Bearer token.</li>
+<li>API routes called by your own frontend are protected by the same session cookie, using
+<code>getUser</code> or <code>getSession</code>.</li>
 </ul>
 <p><strong>React hooks and components</strong></p>
 <ul>
@@ -145,8 +145,8 @@ available in loaders and actions. Tokens stay on the server and are never sent t
 <p><strong>Testing utilities</strong></p>
 <ul>
 <li>Mock factories (<code>createMockUser</code>, <code>createMockSession</code>, <code>createMockTokenSet</code>), a drop-in <code>WithAuth</code>
-test provider, and loader helpers (<code>createMockLoader</code>, <code>createMockBearerRequest</code>) so you can test
-authenticated flows without a real Auth0 tenant.</li>
+test provider, and a loader helper (<code>createMockLoader</code>) so you can test authenticated flows
+without a real Auth0 tenant.</li>
 </ul>
 <h2 id="quick-start" class="tsd-anchor-link">Quick start<a href="#quick-start" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <p>The minimal setup is three pieces.</p>
@@ -223,6 +223,19 @@ redirect to <code>/auth/login</code> with a <code>returnTo</code> parameter so t
 <pre><code class="ts"><span class="hl-4">import</span><span class="hl-1"> { </span><span class="hl-5">requireSession</span><span class="hl-1"> } </span><span class="hl-4">from</span><span class="hl-1"> </span><span class="hl-2">&#39;@auth0/auth0-react-router/server&#39;</span><span class="hl-1">;</span><br/><br/><span class="hl-4">export</span><span class="hl-1"> </span><span class="hl-6">const</span><span class="hl-1"> </span><span class="hl-0">loader</span><span class="hl-1"> = </span><span class="hl-6">async</span><span class="hl-1"> ({ </span><span class="hl-5">request</span><span class="hl-1"> }) </span><span class="hl-6">=&gt;</span><span class="hl-1"> {</span><br/><span class="hl-1">  </span><span class="hl-6">const</span><span class="hl-1"> </span><span class="hl-7">session</span><span class="hl-1"> = </span><span class="hl-4">await</span><span class="hl-1"> </span><span class="hl-0">requireSession</span><span class="hl-1">(</span><span class="hl-5">request</span><span class="hl-1">);</span><br/><span class="hl-1">  </span><span class="hl-4">return</span><span class="hl-1"> { </span><span class="hl-5">user:</span><span class="hl-1"> </span><span class="hl-5">session</span><span class="hl-1">.</span><span class="hl-5">user</span><span class="hl-1"> };</span><br/><span class="hl-1">};</span>
 </code><button type="button">Copy</button></pre>
 
+<p><strong>API routes</strong> — resource routes that your own frontend calls with <code>fetch</code> are protected by the
+same session cookie, because the browser sends it with every same-origin request. Use <code>getUser</code>
+and return a <code>401</code> yourself. <code>requireUser</code> redirects to the login page, and <code>fetch</code> follows that
+redirect, so the call fails instead of returning a clear <code>401</code>:</p>
+<pre><code class="ts"><span class="hl-3">// app/routes/api.orders.ts</span><br/><span class="hl-4">import</span><span class="hl-1"> { </span><span class="hl-5">getUser</span><span class="hl-1"> } </span><span class="hl-4">from</span><span class="hl-1"> </span><span class="hl-2">&#39;@auth0/auth0-react-router/server&#39;</span><span class="hl-1">;</span><br/><br/><span class="hl-4">export</span><span class="hl-1"> </span><span class="hl-6">const</span><span class="hl-1"> </span><span class="hl-0">loader</span><span class="hl-1"> = </span><span class="hl-6">async</span><span class="hl-1"> ({ </span><span class="hl-5">request</span><span class="hl-1"> }) </span><span class="hl-6">=&gt;</span><span class="hl-1"> {</span><br/><span class="hl-1">  </span><span class="hl-6">const</span><span class="hl-1"> </span><span class="hl-7">user</span><span class="hl-1"> = </span><span class="hl-4">await</span><span class="hl-1"> </span><span class="hl-0">getUser</span><span class="hl-1">(</span><span class="hl-5">request</span><span class="hl-1">);</span><br/><span class="hl-1">  </span><span class="hl-4">if</span><span class="hl-1"> (!</span><span class="hl-5">user</span><span class="hl-1">) </span><span class="hl-4">return</span><span class="hl-1"> </span><span class="hl-5">Response</span><span class="hl-1">.</span><span class="hl-0">json</span><span class="hl-1">({ </span><span class="hl-5">error:</span><span class="hl-1"> </span><span class="hl-2">&#39;unauthorized&#39;</span><span class="hl-1"> }, { </span><span class="hl-5">status:</span><span class="hl-1"> </span><span class="hl-12">401</span><span class="hl-1"> });</span><br/><span class="hl-1">  </span><span class="hl-4">return</span><span class="hl-1"> </span><span class="hl-5">Response</span><span class="hl-1">.</span><span class="hl-0">json</span><span class="hl-1">(</span><span class="hl-4">await</span><span class="hl-1"> </span><span class="hl-0">getOrders</span><span class="hl-1">(</span><span class="hl-5">user</span><span class="hl-1">.</span><span class="hl-5">sub</span><span class="hl-1">));</span><br/><span class="hl-1">};</span>
+</code><button type="button">Copy</button></pre>
+
+<blockquote>
+<p><strong>Note:</strong> This SDK does not verify Bearer tokens. If other clients, such as a mobile app or
+another service, call your routes with an access token, verify it with
+<a href="https://www.npmjs.com/package/@auth0/auth0-api-js"><code>@auth0/auth0-api-js</code></a>. See
+<a href="media/EXAMPLES.md#protecting-api-routes">Protecting API routes</a> for a copy-paste example.</p>
+</blockquote>
 <p><strong>Client-side</strong> — wrap UI in <code>RequireAuth</code> or use the conditional rendering components:</p>
 <pre><code class="tsx"><span class="hl-4">import</span><span class="hl-1"> {</span><br/><span class="hl-1">  </span><span class="hl-5">RequireAuth</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-5">SignedIn</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-5">SignedOut</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-5">LoginButton</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-5">LogoutButton</span><br/><span class="hl-1">} </span><span class="hl-4">from</span><span class="hl-1"> </span><span class="hl-2">&#39;@auth0/auth0-react-router&#39;</span><span class="hl-1">;</span><br/><br/><span class="hl-3">// redirect to login if not authenticated</span><br/><span class="hl-6">function</span><span class="hl-1"> </span><span class="hl-0">Dashboard</span><span class="hl-1">() {</span><br/><span class="hl-1">  </span><span class="hl-4">return</span><span class="hl-1"> (</span><br/><span class="hl-1">    </span><span class="hl-8">&lt;</span><span class="hl-11">RequireAuth</span><span class="hl-8">&gt;</span><br/><span class="hl-1">      </span><span class="hl-8">&lt;</span><span class="hl-11">DashboardContent</span><span class="hl-1"> </span><span class="hl-8">/&gt;</span><br/><span class="hl-1">    </span><span class="hl-8">&lt;/</span><span class="hl-11">RequireAuth</span><span class="hl-8">&gt;</span><br/><span class="hl-1">  );</span><br/><span class="hl-1">}</span><br/><br/><span class="hl-3">// show/hide based on auth state</span><br/><span class="hl-6">function</span><span class="hl-1"> </span><span class="hl-0">Header</span><span class="hl-1">() {</span><br/><span class="hl-1">  </span><span class="hl-4">return</span><span class="hl-1"> (</span><br/><span class="hl-1">    </span><span class="hl-8">&lt;</span><span class="hl-9">nav</span><span class="hl-8">&gt;</span><br/><span class="hl-1">      </span><span class="hl-8">&lt;</span><span class="hl-11">SignedIn</span><span class="hl-8">&gt;</span><br/><span class="hl-1">        </span><span class="hl-8">&lt;</span><span class="hl-11">LogoutButton</span><span class="hl-1"> </span><span class="hl-8">/&gt;</span><br/><span class="hl-1">      </span><span class="hl-8">&lt;/</span><span class="hl-11">SignedIn</span><span class="hl-8">&gt;</span><br/><span class="hl-1">      </span><span class="hl-8">&lt;</span><span class="hl-11">SignedOut</span><span class="hl-8">&gt;</span><br/><span class="hl-1">        </span><span class="hl-8">&lt;</span><span class="hl-11">LoginButton</span><span class="hl-1"> </span><span class="hl-8">/&gt;</span><br/><span class="hl-1">      </span><span class="hl-8">&lt;/</span><span class="hl-11">SignedOut</span><span class="hl-8">&gt;</span><br/><span class="hl-1">    </span><span class="hl-8">&lt;/</span><span class="hl-9">nav</span><span class="hl-8">&gt;</span><br/><span class="hl-1">  );</span><br/><span class="hl-1">}</span>
 </code><button type="button">Copy</button></pre>
@@ -267,47 +280,19 @@ select your API → Settings → enable <strong>Allow Offline Access</strong>.</
 <li><strong>Refresh Token grant is enabled on the application</strong> — Auth0 Dashboard → Applications →
 select your app → Settings → Advanced Settings → Grant Types → check <strong>Refresh Token</strong>.</li>
 </ol>
-<h2 id="api-resource-server" class="tsd-anchor-link">API resource server<a href="#api-resource-server" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
-<p>React Router loaders and actions can also serve as API endpoints called by mobile apps, SPAs, or
-other services using a Bearer JWT token. <code>requireClaims</code> verifies the token and returns the claims
-— no session cookie or <code>Auth0Server</code> instance required.</p>
-<pre><code class="ts"><span class="hl-4">import</span><span class="hl-1"> { </span><span class="hl-5">requireClaims</span><span class="hl-1"> } </span><span class="hl-4">from</span><span class="hl-1"> </span><span class="hl-2">&#39;@auth0/auth0-react-router/server&#39;</span><span class="hl-1">;</span><br/><br/><span class="hl-4">export</span><span class="hl-1"> </span><span class="hl-6">async</span><span class="hl-1"> </span><span class="hl-6">function</span><span class="hl-1"> </span><span class="hl-0">loader</span><span class="hl-1">({ </span><span class="hl-5">request</span><span class="hl-1"> }) {</span><br/><span class="hl-1">  </span><span class="hl-6">const</span><span class="hl-1"> </span><span class="hl-7">claims</span><span class="hl-1"> = </span><span class="hl-4">await</span><span class="hl-1"> </span><span class="hl-0">requireClaims</span><span class="hl-1">(</span><span class="hl-5">request</span><span class="hl-1">, { </span><span class="hl-5">scope:</span><span class="hl-1"> </span><span class="hl-2">&#39;read:orders&#39;</span><span class="hl-1"> });</span><br/><span class="hl-1">  </span><span class="hl-3">// React Router forwards the thrown Response automatically:</span><br/><span class="hl-1">  </span><span class="hl-3">//   no token      → 401 { &quot;error&quot;: &quot;bearer_token_error&quot;, ... }</span><br/><span class="hl-1">  </span><span class="hl-3">//   missing scope → 403 { &quot;error&quot;: &quot;insufficient_scope&quot;, ... }</span><br/><span class="hl-1">  </span><span class="hl-4">return</span><span class="hl-1"> </span><span class="hl-5">Response</span><span class="hl-1">.</span><span class="hl-0">json</span><span class="hl-1">(</span><span class="hl-4">await</span><span class="hl-1"> </span><span class="hl-0">getOrders</span><span class="hl-1">(</span><span class="hl-5">claims</span><span class="hl-1">.</span><span class="hl-5">sub</span><span class="hl-1">));</span><br/><span class="hl-1">}</span>
-</code><button type="button">Copy</button></pre>
-
-<p>Use <code>getClaims</code> instead if you want to handle the unauthenticated case yourself rather than
-throwing:</p>
-<pre><code class="ts"><span class="hl-6">const</span><span class="hl-1"> </span><span class="hl-7">claims</span><span class="hl-1"> = </span><span class="hl-4">await</span><span class="hl-1"> </span><span class="hl-0">getClaims</span><span class="hl-1">(</span><span class="hl-5">request</span><span class="hl-1">);</span><br/><span class="hl-4">if</span><span class="hl-1"> (!</span><span class="hl-5">claims</span><span class="hl-1">) </span><span class="hl-4">return</span><span class="hl-1"> </span><span class="hl-5">Response</span><span class="hl-1">.</span><span class="hl-0">json</span><span class="hl-1">({ </span><span class="hl-5">public:</span><span class="hl-1"> </span><span class="hl-6">true</span><span class="hl-1"> });</span><br/><span class="hl-4">return</span><span class="hl-1"> </span><span class="hl-5">Response</span><span class="hl-1">.</span><span class="hl-0">json</span><span class="hl-1">({ </span><span class="hl-5">user:</span><span class="hl-1"> </span><span class="hl-5">claims</span><span class="hl-1">.</span><span class="hl-5">sub</span><span class="hl-1"> });</span>
-</code><button type="button">Copy</button></pre>
-
-<p>For routes that share a parent, use <code>bearerTokenMiddleware</code> to verify the token once and read it
-from context in each loader — avoids repeated JWKS calls:</p>
-<pre><code class="ts"><span class="hl-3">// app/routes.ts</span><br/><span class="hl-4">import</span><span class="hl-1"> { </span><span class="hl-5">route</span><span class="hl-1"> } </span><span class="hl-4">from</span><span class="hl-1"> </span><span class="hl-2">&#39;@react-router/dev/routes&#39;</span><span class="hl-1">;</span><br/><span class="hl-4">import</span><span class="hl-1"> { </span><span class="hl-5">bearerTokenMiddleware</span><span class="hl-1"> } </span><span class="hl-4">from</span><span class="hl-1"> </span><span class="hl-2">&#39;@auth0/auth0-react-router/server&#39;</span><span class="hl-1">;</span><br/><br/><span class="hl-4">export</span><span class="hl-1"> </span><span class="hl-4">default</span><span class="hl-1"> [</span><br/><span class="hl-1">  </span><span class="hl-0">route</span><span class="hl-1">(</span><span class="hl-2">&#39;api/*&#39;</span><span class="hl-1">, </span><span class="hl-2">&#39;routes/api.$.tsx&#39;</span><span class="hl-1">, {</span><br/><span class="hl-1">    </span><span class="hl-5">middleware:</span><span class="hl-1"> [</span><span class="hl-5">bearerTokenMiddleware</span><span class="hl-1">],</span><br/><span class="hl-1">  }),</span><br/><span class="hl-1">];</span><br/><br/><span class="hl-3">// app/routes/api.users.ts</span><br/><span class="hl-4">import</span><span class="hl-1"> { </span><span class="hl-5">requireClaimsFromContext</span><span class="hl-1"> } </span><span class="hl-4">from</span><span class="hl-1"> </span><span class="hl-2">&#39;@auth0/auth0-react-router/server&#39;</span><span class="hl-1">;</span><br/><span class="hl-4">export</span><span class="hl-1"> </span><span class="hl-6">async</span><span class="hl-1"> </span><span class="hl-6">function</span><span class="hl-1"> </span><span class="hl-0">loader</span><span class="hl-1">({ </span><span class="hl-5">context</span><span class="hl-1"> }) {</span><br/><span class="hl-1">  </span><span class="hl-6">const</span><span class="hl-1"> </span><span class="hl-7">claims</span><span class="hl-1"> = </span><span class="hl-0">requireClaimsFromContext</span><span class="hl-1">(</span><span class="hl-5">context</span><span class="hl-1">, { </span><span class="hl-5">scope:</span><span class="hl-1"> </span><span class="hl-2">&#39;read:users&#39;</span><span class="hl-1"> });</span><br/><span class="hl-1">  </span><span class="hl-4">return</span><span class="hl-1"> </span><span class="hl-5">Response</span><span class="hl-1">.</span><span class="hl-0">json</span><span class="hl-1">(</span><span class="hl-4">await</span><span class="hl-1"> </span><span class="hl-0">getUsers</span><span class="hl-1">());</span><br/><span class="hl-1">}</span>
-</code><button type="button">Copy</button></pre>
-
 <h3 id="auth0-dashboard-setup" class="tsd-anchor-link">Auth0 Dashboard setup<a href="#auth0-dashboard-setup" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
-<p>Two environment variables are required — no <code>AUTH0_CLIENT_SECRET</code> or session config needed:</p>
-<pre><code><span class="hl-7">AUTH0_DOMAIN</span><span class="hl-1">=</span><span class="hl-5">your</span><span class="hl-1">-</span><span class="hl-5">tenant</span><span class="hl-1">.</span><span class="hl-5">auth0</span><span class="hl-1">.</span><span class="hl-5">com</span><br/><span class="hl-7">AUTH0_AUDIENCE</span><span class="hl-1">=</span><span class="hl-12">https</span><span class="hl-1">:</span><span class="hl-3">//your-api-identifier</span>
-</code><button>Copy</button></pre>
-
 <p><strong>Registering the API</strong> — create an API in the Auth0 Dashboard (Applications → APIs → Create API)
 and use its identifier as <code>AUTH0_AUDIENCE</code>. The identifier cannot use an <code>.auth0.com</code> domain.</p>
-<p><strong>Authorizing user flows (SPA / RWA PKCE)</strong> — when users log in via a browser PKCE flow and your
-app requests an access token with an audience, Auth0 checks a policy on the API. The default policy
-(<code>require_client_grant</code>) blocks user flows, returning <code>&quot;Client is not authorized to access resource server&quot;</code>. Fix it via the Management API:</p>
+<p><strong>Authorizing your app for user access</strong> — when your app requests an access token with an
+audience, Auth0 checks the API's access policy. In the Dashboard, open Applications → APIs → your
+API → <strong>Settings</strong> → <strong>Application Access Policy</strong>. Under <strong>User-Delegated Access</strong>, keep <strong>All
+apps allowed</strong> (the default for new APIs), or, with <strong>Per-app authorization</strong>, grant your app
+access from the API's <strong>Application Access</strong> tab. Otherwise login fails with
+<code>&quot;Client is not authorized to access resource server&quot;</code>. Machine-to-machine access
+is set up separately and does not affect login. See
+<a href="https://auth0.com/docs/get-started/apis/api-access-policies-for-applications">API Access Policies for Applications</a>.</p>
+<p>You can also allow all apps for user access via the Management API:</p>
 <pre><code class="bash"><span class="hl-0">PATCH</span><span class="hl-1"> </span><span class="hl-2">/api/v2/resource-servers/{id}</span><br/><span class="hl-1">{</span><br/><span class="hl-1">  </span><span class="hl-0">&quot;subject_type_authorization&quot;</span><span class="hl-0">:</span><span class="hl-1"> </span><span class="hl-2">{</span><br/><span class="hl-1">    </span><span class="hl-0">&quot;user&quot;</span><span class="hl-0">:</span><span class="hl-1"> </span><span class="hl-2">{</span><span class="hl-1"> </span><span class="hl-2">&quot;policy&quot;:</span><span class="hl-1"> </span><span class="hl-2">&quot;allow_all&quot;</span><span class="hl-1"> </span><span class="hl-2">}</span><br/><span class="hl-1">  }</span><br/><span class="hl-1">}</span>
-</code><button type="button">Copy</button></pre>
-
-<p><strong>Authorizing M2M flows (client credentials)</strong> — if a backend service calls your API using
-client credentials (no user), authorize the application on the API's <strong>Machine to Machine
-Applications</strong> tab in the Dashboard instead.</p>
-<blockquote>
-<p>The two fixes are independent — M2M tab authorization does not fix user PKCE flows, and
-<code>user.policy: allow_all</code> does not affect M2M flows.</p>
-</blockquote>
-<h3 id="working-with" class="tsd-anchor-link">Working with <code>claims.aud</code><a href="#working-with" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
-<p>The <code>aud</code> claim can be a <code>string</code> or a <code>string[]</code> depending on how many audiences are in the
-token. Strict equality checks silently fail when it is an array:</p>
-<pre><code class="ts"><span class="hl-3">// ❌ false when aud is [&quot;https://api.example.com&quot;]</span><br/><span class="hl-5">claims</span><span class="hl-1">.</span><span class="hl-5">aud</span><span class="hl-1"> === </span><span class="hl-2">&#39;https://api.example.com&#39;</span><br/><br/><span class="hl-3">// ✅ works for both string and array</span><br/><span class="hl-1">[].</span><span class="hl-0">concat</span><span class="hl-1">(</span><span class="hl-5">claims</span><span class="hl-1">.</span><span class="hl-5">aud</span><span class="hl-1">).</span><span class="hl-0">includes</span><span class="hl-1">(</span><span class="hl-2">&#39;https://api.example.com&#39;</span><span class="hl-1">)</span>
 </code><button type="button">Copy</button></pre>
 
 <h2 id="spa-mode" class="tsd-anchor-link">SPA mode<a href="#spa-mode" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
@@ -472,16 +457,15 @@ Settings → scroll to &quot;Application Login URI&quot; section).</li>
 </ol>
 <h2 id="known-limitations" class="tsd-anchor-link">Known limitations<a href="#known-limitations" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <ul>
-<li><strong>React Router middleware</strong> — <code>auth0Middleware</code>, <code>bearerTokenMiddleware</code>, and <code>defineRouteAuth</code>
-require React Router ≥ 7.9.0, which introduced the middleware API. On earlier 7.x releases use
-the per-loader helpers (<code>getSession</code>, <code>requireSession</code>, etc.) instead.</li>
+<li><strong>React Router middleware</strong> — <code>auth0Middleware</code> and <code>defineRouteAuth</code> require React Router
+≥ 7.9.0, which introduced the middleware API. On earlier 7.x releases use the per-loader
+helpers (<code>getSession</code>, <code>requireSession</code>, etc.) instead.</li>
 <li><strong>DPoP</strong> (sender-constrained tokens) is not supported. It is planned once the underlying
 <code>@auth0/auth0-server-js</code> foundation gains native support.</li>
 <li><strong><code>AUTH0_AUDIENCE</code> restrictions</strong> — the audience value cannot use an <code>.auth0.com</code> domain; Auth0
 reserves those. Use the identifier of an API you have registered in your tenant
-(Dashboard → Applications → APIs → Create API). After creating the API, also authorize your
-application on the API's <strong>Machine to Machine Applications</strong> tab, otherwise login fails with
-&quot;Client is not authorized to access resource server&quot;.</li>
+(Dashboard → Applications → APIs → Create API). If login fails with &quot;Client is not authorized
+to access resource server&quot;, see <a href="#auth0-dashboard-setup">Auth0 Dashboard setup</a>.</li>
 <li><strong>Hybrid mode (both <code>AUTH0_*</code> and <code>VITE_*</code> set) is not supported</strong> — when both sets of
 environment variables are present, <code>Auth0Provider</code> activates SPA mode but the server-side JWE
 session cookie is also present. SPA logout clears the in-browser token cache but does not clear
@@ -564,12 +548,8 @@ deployment before the old secret expires to avoid an outage.</li>
 <li><a href="#calling-apis-with-access-tokens"><span>Calling <wbr/>AP<wbr/>Is with access tokens</span></a></li>
 <li>
 <ul>
-<li><a href="#token-refresh-prerequisites"><span>Token refresh prerequisites</span></a></li></ul></li>
-<li><a href="#api-resource-server"><span>API resource server</span></a></li>
-<li>
-<ul>
-<li><a href="#auth0-dashboard-setup"><span>Auth0 <wbr/>Dashboard setup</span></a></li>
-<li><a href="#working-with"><span>Working with </span></a></li></ul></li>
+<li><a href="#token-refresh-prerequisites"><span>Token refresh prerequisites</span></a></li>
+<li><a href="#auth0-dashboard-setup"><span>Auth0 <wbr/>Dashboard setup</span></a></li></ul></li>
 <li><a href="#spa-mode"><span>SPA mode</span></a></li>
 <li>
 <ul>

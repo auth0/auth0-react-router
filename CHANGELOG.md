@@ -1,4 +1,13 @@
-# Changelog
+# Change Log
+
+## [v1.0.0-beta.3](https://github.com/auth0/auth0-react-router/tree/v1.0.0-beta.3) (2026-12-19)
+[Full Changelog](https://github.com/auth0/auth0-react-router/compare/v1.0.0-beta.2...v1.0.0-beta.3)
+
+**Fixed**
+- fix: use appBaseUrl origin for callback redirect_uri behind host-rewriting proxies [\#124](https://github.com/auth0/auth0-react-router/pull/124) ([yogeshchoudhary147](https://github.com/yogeshchoudhary147))
+
+**Removed**
+- feat: remove resource server (Bearer token) support [\#135](https://github.com/auth0/auth0-react-router/pull/135) ([yogeshchoudhary147](https://github.com/yogeshchoudhary147))
 
 ## [v1.0.0-beta.2](https://github.com/auth0/auth0-react-router/tree/v1.0.0-beta.2) (2026-08-30)
 [Full Changelog](https://github.com/auth0/auth0-react-router/compare/v1.0.0-beta.1...v1.0.0-beta.2)
