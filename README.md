@@ -130,7 +130,7 @@ the constructor.
 | `AUTH0_SESSION_SECRET` | Random string (min 32 chars) used to encrypt the session cookie |
 | `AUTH0_APP_BASE_URL`   | Full URL of your app, e.g. `https://example.com` (optional — inferred from `request.url` at runtime, but should be set explicitly in production when running behind a reverse proxy) |
 | `AUTH0_AUDIENCE`       | API audience for access tokens (optional). Without this, `getAccessToken` returns an opaque token that API servers cannot validate. Set it to the identifier of your registered API (e.g. `https://api.example.com`) to receive a signed RS256 JWT instead. |
-| `AUTH0_SCOPE`          | OAuth scopes, defaults to `openid profile email` (optional)     |
+| `AUTH0_SCOPE`          | OAuth scopes (optional). When unset, `auth0-server-js` applies its default, `openid profile email offline_access`. When set, it is used as-is (`openid` is always added). |
 
 **2. Register the auth routes:**
 
@@ -159,6 +159,10 @@ export default [
 
 `handleAuth` dispatches internally to `handleLogin`, `handleCallback`, `handleLogout`, and
 `handleBackchannelLogout` based on the URL path and HTTP method.
+
+Login and the callback are `GET`. **Logout is `POST` only** — a `GET` to `/auth/logout` returns
+`405 Method Not Allowed`, so another site cannot end a user's session with a link or an image tag. Log
+out with a form: `<form method="post" action="/auth/logout"><button>Log out</button></form>`.
 
 **3. Add the provider to the root layout:**
 
@@ -347,13 +351,57 @@ export const loader = async ({ request }) => {
 };
 ```
 
+### Audience and scope
+
+This SDK adds no audience or scope logic of its own. `AUTH0_AUDIENCE` and `AUTH0_SCOPE` go straight to
+`@auth0/auth0-server-js`, which decides the defaults, finds the stored token and refreshes it. To get a
+token for another API or scope than the session was created with, pass the options `auth0-server-js`
+accepts. They are forwarded unchanged:
+
+```ts
+const token = await getAccessToken(request, {
+  audience: 'https://other-api.example.com',
+  scope: 'read:data',
+  mergeScopes: false,
+  refresh: true
+});
+```
+
+| Option        | Description |
+| ------------- | ----------- |
+| `audience`    | Audience of the token. Defaults to the audience of the latest login. A different audience needs **Multi-Resource Refresh Token (MRRT)** enabled on the tenant, with the API in the application's MRRT policy. |
+| `scope`       | Scope to request. It is **merged** with the configured `AUTH0_SCOPE`. When no scope is configured it is sent as is. |
+| `mergeScopes` | Set to `false` to send **only** the scope passed in this call, without the configured scope, for a narrower token. Defaults to `true`. No effect without `scope`. |
+| `refresh`     | Set to `true` to skip the stored token and exchange the refresh token. Defaults to `false`. |
+
+A token that already covers the requested scope is served from the session, with no call to Auth0, unless
+`refresh` is `true`.
+
+> **Check what you got.** Auth0 can grant fewer scopes than requested without an error. With MRRT off it
+> also ignores `audience` and returns a token for the login audience. Read the `scope` and `aud` claims of
+> the returned token (or `tokenSets` from `getSession`) before relying on them. An audience that is not in
+> the MRRT policy fails with `invalid_target`.
+
+**Default scope.** The SDK does not default `AUTH0_SCOPE`. When it is unset, `auth0-server-js` requests
+`openid profile email offline_access`. A scope you set is sent as is (`openid` is always added), so
+include `offline_access` if you need refresh tokens.
+
+**Errors.** Every failure is thrown as a `TokenError`. The original `auth0-server-js` error (for example
+`invalid_grant`, `invalid_target`, `session_expired`) is kept as `error.cause`.
+
+> **Upgrading.** Without `AUTH0_SCOPE`, login now requests `offline_access` (it used to request only
+> `openid profile email`), so the user may see a new consent prompt and the session gets a refresh token.
+> The application needs the **Refresh Token** grant, and your API needs **Allow Offline Access**.
+
 ### Token refresh prerequisites
 
 Silent refresh only works when **all three** of the following are configured. If any are missing,
 `getAccessToken` throws a `TokenError` with the message
 `"The access token has expired and a refresh token was not provided"`.
 
-1. **`AUTH0_SCOPE` includes `offline_access`** — add it to your `.env`:
+1. **The requested scope includes `offline_access`** — this is already the case when `AUTH0_SCOPE`
+   is unset (the `auth0-server-js` default is `openid profile email offline_access`). If you set
+   your own `AUTH0_SCOPE`, include it:
    ```
    AUTH0_SCOPE=openid profile email offline_access
    ```
@@ -404,7 +452,7 @@ The same `Auth0Provider`, hooks, and components work in both modes. The provider
 | `VITE_AUTH0_CLIENT_ID`                  | Application client ID                                                         |
 | `VITE_AUTH0_REDIRECT_URI`               | Callback URL (optional — defaults to `window.location.origin`)               |
 | `VITE_AUTH0_AUDIENCE`                   | API audience for RS256 access tokens (optional — see note below)             |
-| `VITE_AUTH0_SCOPE`                      | OAuth scopes (optional — defaults to `openid profile email`)                 |
+| `VITE_AUTH0_SCOPE`                      | OAuth scopes (optional — when unset, `auth0-spa-js` applies its default)     |
 | `VITE_AUTH0_CACHE_LOCATION`             | Token cache: `memory` (default) or `localstorage`                            |
 | `VITE_AUTH0_USE_REFRESH_TOKENS`         | Enable refresh tokens (optional — defaults to `true`)                        |
 | `VITE_AUTH0_USE_REFRESH_TOKENS_FALLBACK`| Fall back to silent iframe SSO if refresh token is absent (optional)         |
@@ -530,6 +578,16 @@ form instead of the login form, but requires two things:
   reserves those. Use the identifier of an API you have registered in your tenant
   (Dashboard → Applications → APIs → Create API). If login fails with "Client is not authorized
   to access resource server", see [Auth0 Dashboard setup](#auth0-dashboard-setup).
+- **Different `getAccessToken` options in one request, or in two tabs at once** — the session lives in
+  the cookie and is only read from the incoming request, so each call starts from the same state and
+  the last one to write wins. Without rotation, one call's new token set is silently lost and fetched
+  again later. With refresh-token rotation enabled, every refresh returns a new refresh token, so two
+  refreshes that start from the same one make the second fail with `invalid_grant`, which ends the
+  session. Identical concurrent calls are de-duplicated and are safe.
+- **Session cookie size** — the session holds one token set per audience and scope you request, so it
+  grows with every distinct `getAccessToken` call. Browsers and servers limit the cookie header (Node
+  rejects requests over 16 KB, proxies often over 8 KB), and the user then has to log in again. Request
+  only the audiences and scopes you need, and trim the session in `beforeSessionSaved` if it grows.
 - **Hybrid mode (both `AUTH0_*` and `VITE_*` set) is not supported** — when both sets of
   environment variables are present, `Auth0Provider` activates SPA mode but the server-side JWE
   session cookie is also present. SPA logout clears the in-browser token cache but does not clear

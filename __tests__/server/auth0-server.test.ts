@@ -33,9 +33,10 @@ describe('Auth0Server', () => {
       expect(auth0.config.appBaseUrl).toBe('http://localhost:3000');
     });
 
-    it('defaults scope to "openid profile email" when not provided', () => {
+    it('leaves scope and audience undefined when not provided (defaults belong to auth0-server-js)', () => {
       const auth0 = new Auth0Server(validConfig);
-      expect(auth0.config.scope).toBe('openid profile email');
+      expect(auth0.config.scope).toBeUndefined();
+      expect(auth0.config.audience).toBeUndefined();
     });
 
     it('accepts a custom scope', () => {

@@ -67,8 +67,7 @@ function makeAuth0(
       clientId: 'client-id',
       clientSecret: 'client-secret',
       secret: 'a-32-char-secret-xxxxxxxxxxxxxxx',
-      appBaseUrl: 'http://localhost:3000',
-      scope: 'openid profile email'
+      appBaseUrl: 'http://localhost:3000'
     }
   } as unknown as Auth0Server;
 }
@@ -294,6 +293,75 @@ describe('getAccessToken', () => {
     expect(t2).toBe('deduped-token');
     expect(t3).toBe('deduped-token');
     expect(getAccessTokenFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls upstream with only storeOptions when no options are passed', async () => {
+    const getAccessTokenFn = vi.fn().mockResolvedValue({
+      accessToken: 'tok',
+      audience: 'default',
+      expiresAt: Math.floor(Date.now() / 1000) + 3600
+    });
+    const auth0 = makeAuth0();
+    (auth0.serverClient.getAccessToken as ReturnType<typeof vi.fn>) =
+      getAccessTokenFn;
+    _setAuth0Instance(auth0);
+
+    await getAccessToken(makeRequest('http://localhost:3000/'));
+
+    expect(getAccessTokenFn).toHaveBeenCalledTimes(1);
+    expect(getAccessTokenFn.mock.calls[0]).toHaveLength(1);
+  });
+
+  it('forwards audience/scope/mergeScopes/refresh to upstream untouched', async () => {
+    const getAccessTokenFn = vi.fn().mockResolvedValue({
+      accessToken: 'api-token',
+      audience: 'https://api.example.com',
+      expiresAt: Math.floor(Date.now() / 1000) + 3600
+    });
+    const auth0 = makeAuth0();
+    (auth0.serverClient.getAccessToken as ReturnType<typeof vi.fn>) =
+      getAccessTokenFn;
+    _setAuth0Instance(auth0);
+
+    const options = {
+      audience: 'https://api.example.com',
+      scope: 'read:data',
+      mergeScopes: false,
+      refresh: true
+    };
+    const token = await getAccessToken(
+      makeRequest('http://localhost:3000/'),
+      options
+    );
+
+    expect(token).toBe('api-token');
+    expect(getAccessTokenFn.mock.calls[0]?.[0]).toEqual(options);
+  });
+
+  it('does not share a result between calls with different options on one request', async () => {
+    const getAccessTokenFn = vi
+      .fn()
+      .mockImplementation(async (opts: { audience?: string }) => ({
+        accessToken: `token-for-${opts?.audience ?? 'default'}`,
+        audience: opts?.audience ?? 'default',
+        expiresAt: Math.floor(Date.now() / 1000) + 3600
+      }));
+    const auth0 = makeAuth0();
+    (auth0.serverClient.getAccessToken as ReturnType<typeof vi.fn>) =
+      getAccessTokenFn;
+    _setAuth0Instance(auth0);
+
+    const request = makeRequest('http://localhost:3000/');
+    const [a, b, a2] = await Promise.all([
+      getAccessToken(request, { audience: 'https://a' }),
+      getAccessToken(request, { audience: 'https://b' }),
+      getAccessToken(request, { audience: 'https://a' })
+    ]);
+
+    expect(a).toBe('token-for-https://a');
+    expect(b).toBe('token-for-https://b');
+    expect(a2).toBe('token-for-https://a');
+    expect(getAccessTokenFn).toHaveBeenCalledTimes(2);
   });
 
   it('makes separate calls for different request objects', async () => {

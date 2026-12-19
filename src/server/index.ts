@@ -37,7 +37,11 @@ export {
   createApiClient,
   registerAuth0Instance
 } from './utils.js';
-export type { RequireSessionOptions, CreateApiClientOptions } from './utils.js';
+export type {
+  RequireSessionOptions,
+  CreateApiClientOptions,
+  GetAccessTokenCallOptions
+} from './utils.js';
 
 export {
   auth0Middleware,
