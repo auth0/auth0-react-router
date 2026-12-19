@@ -43,13 +43,5 @@ export {
   auth0Middleware,
   defineRouteAuth,
   auth0SessionContext,
-  auth0UserContext,
-  auth0ClaimsContext,
-  bearerTokenMiddleware,
-  getClaimsFromContext,
-  requireClaimsFromContext
+  auth0UserContext
 } from './middleware.js';
-
-
-export { getClaims, requireClaims } from './api.js';
-export type { RequireClaimsOptions } from './api.js';

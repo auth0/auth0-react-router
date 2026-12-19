@@ -9,8 +9,7 @@ import {
   createMockAuth0Context,
   WithAuth,
   Auth0ProviderMock,
-  createMockLoader,
-  createMockBearerRequest
+  createMockLoader
 } from '../../src/testing/index.js';
 import { useAuth0 } from '../../src/client/use-auth0.js';
 
@@ -163,29 +162,5 @@ describe('createMockLoader', () => {
     const loader = createMockLoader(async ({ session }) => ({ session }));
     const result = await loader({ request: new Request('http://localhost/') });
     expect((result as { session: unknown }).session).toBeNull();
-  });
-});
-
-// ─── createMockBearerRequest ──────────────────────────────────────────────────
-
-describe('createMockBearerRequest', () => {
-  it('creates a Request with an Authorization Bearer header', () => {
-    const req = createMockBearerRequest('http://localhost/api');
-    expect(req.headers.get('Authorization')).toBe('Bearer mock-bearer-token');
-  });
-
-  it('uses a custom token when provided', () => {
-    const req = createMockBearerRequest('http://localhost/api', {
-      token: 'custom-token'
-    });
-    expect(req.headers.get('Authorization')).toBe('Bearer custom-token');
-  });
-
-  it('preserves additional headers', () => {
-    const req = createMockBearerRequest('http://localhost/api', {
-      init: { headers: { 'X-Tenant': 'acme' } }
-    });
-    expect(req.headers.get('X-Tenant')).toBe('acme');
-    expect(req.headers.get('Authorization')).toBe('Bearer mock-bearer-token');
   });
 });

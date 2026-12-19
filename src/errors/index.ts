@@ -42,11 +42,6 @@ export class TokenError extends Auth0Error {
   readonly statusCode = 401;
 }
 
-export class BearerTokenError extends Auth0Error {
-  readonly code = 'bearer_token_error' as const;
-  readonly statusCode = 401;
-}
-
 // ─── 400 ──────────────────────────────────────────────────────────────────────
 
 export class CallbackError extends Auth0Error {

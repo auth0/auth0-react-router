@@ -18,7 +18,6 @@ with the rest of the Auth0 ecosystem.
 - [Protecting routes](#protecting-routes)
 - [Calling APIs with access tokens](#calling-apis-with-access-tokens)
 - [SPA mode](#spa-mode)
-- [API resource server](#api-resource-server)
 - [Known limitations](#known-limitations)
 - [Security considerations](#security-considerations)
 - [Examples](./EXAMPLES.md)
@@ -80,7 +79,8 @@ threading the instance through every call site.
   authenticated.
 - `defineRouteAuth` middleware enforces role-based access at the route level and stores the
   authenticated user in React Router context for downstream loaders.
-- `requireClaims` and `bearerTokenMiddleware` protect API routes that expect a Bearer token.
+- API routes called by your own frontend are protected by the same session cookie, using
+  `getUser` or `getSession`.
 
 **React hooks and components**
 
@@ -102,8 +102,8 @@ threading the instance through every call site.
 **Testing utilities**
 
 - Mock factories (`createMockUser`, `createMockSession`, `createMockTokenSet`), a drop-in `WithAuth`
-  test provider, and loader helpers (`createMockLoader`, `createMockBearerRequest`) so you can test
-  authenticated flows without a real Auth0 tenant.
+  test provider, and a loader helper (`createMockLoader`) so you can test authenticated flows
+  without a real Auth0 tenant.
 
 ## Quick start
 
@@ -215,6 +215,27 @@ export const loader = async ({ request }) => {
   return { user: session.user };
 };
 ```
+
+**API routes** — resource routes that your own frontend calls with `fetch` are protected by the
+same session cookie, because the browser sends it with every same-origin request. Use `getUser`
+and return a `401` yourself. `requireUser` redirects to the login page, and `fetch` follows that
+redirect, so the call fails instead of returning a clear `401`:
+
+```ts
+// app/routes/api.orders.ts
+import { getUser } from '@auth0/auth0-react-router/server';
+
+export const loader = async ({ request }) => {
+  const user = await getUser(request);
+  if (!user) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  return Response.json(await getOrders(user.sub));
+};
+```
+
+> **Note:** This SDK does not verify Bearer tokens. If other clients, such as a mobile app or
+> another service, call your routes with an access token, verify it with
+> [`@auth0/auth0-api-js`](https://www.npmjs.com/package/@auth0/auth0-api-js). See
+> [Protecting API routes](./EXAMPLES.md#protecting-api-routes) for a copy-paste example.
 
 **Client-side** — wrap UI in `RequireAuth` or use the conditional rendering components:
 
@@ -341,71 +362,21 @@ Silent refresh only works when **all three** of the following are configured. If
 3. **Refresh Token grant is enabled on the application** — Auth0 Dashboard → Applications →
    select your app → Settings → Advanced Settings → Grant Types → check **Refresh Token**.
 
-## API resource server
-
-React Router loaders and actions can also serve as API endpoints called by mobile apps, SPAs, or
-other services using a Bearer JWT token. `requireClaims` verifies the token and returns the claims
-— no session cookie or `Auth0Server` instance required.
-
-```ts
-import { requireClaims } from '@auth0/auth0-react-router/server';
-
-export async function loader({ request }) {
-  const claims = await requireClaims(request, { scope: 'read:orders' });
-  // React Router forwards the thrown Response automatically:
-  //   no token      → 401 { "error": "bearer_token_error", ... }
-  //   missing scope → 403 { "error": "insufficient_scope", ... }
-  return Response.json(await getOrders(claims.sub));
-}
-```
-
-Use `getClaims` instead if you want to handle the unauthenticated case yourself rather than
-throwing:
-
-```ts
-const claims = await getClaims(request);
-if (!claims) return Response.json({ public: true });
-return Response.json({ user: claims.sub });
-```
-
-For routes that share a parent, use `bearerTokenMiddleware` to verify the token once and read it
-from context in each loader — avoids repeated JWKS calls:
-
-```ts
-// app/routes.ts
-import { route } from '@react-router/dev/routes';
-import { bearerTokenMiddleware } from '@auth0/auth0-react-router/server';
-
-export default [
-  route('api/*', 'routes/api.$.tsx', {
-    middleware: [bearerTokenMiddleware],
-  }),
-];
-
-// app/routes/api.users.ts
-import { requireClaimsFromContext } from '@auth0/auth0-react-router/server';
-export async function loader({ context }) {
-  const claims = requireClaimsFromContext(context, { scope: 'read:users' });
-  return Response.json(await getUsers());
-}
-```
-
 ### Auth0 Dashboard setup
-
-Two environment variables are required — no `AUTH0_CLIENT_SECRET` or session config needed:
-
-```
-AUTH0_DOMAIN=your-tenant.auth0.com
-AUTH0_AUDIENCE=https://your-api-identifier
-```
 
 **Registering the API** — create an API in the Auth0 Dashboard (Applications → APIs → Create API)
 and use its identifier as `AUTH0_AUDIENCE`. The identifier cannot use an `.auth0.com` domain.
 
-**Authorizing user flows (SPA / RWA PKCE)** — when users log in via a browser PKCE flow and your
-app requests an access token with an audience, Auth0 checks a policy on the API. The default policy
-(`require_client_grant`) blocks user flows, returning `"Client is not authorized to access resource
-server"`. Fix it via the Management API:
+**Authorizing your app for user access** — when your app requests an access token with an
+audience, Auth0 checks the API's access policy. In the Dashboard, open Applications → APIs → your
+API → **Settings** → **Application Access Policy**. Under **User-Delegated Access**, keep **All
+apps allowed** (the default for new APIs), or, with **Per-app authorization**, grant your app
+access from the API's **Application Access** tab. Otherwise login fails with
+`"Client is not authorized to access resource server"`. Machine-to-machine access
+is set up separately and does not affect login. See
+[API Access Policies for Applications](https://auth0.com/docs/get-started/apis/api-access-policies-for-applications).
+
+You can also allow all apps for user access via the Management API:
 
 ```bash
 PATCH /api/v2/resource-servers/{id}
@@ -414,26 +385,6 @@ PATCH /api/v2/resource-servers/{id}
     "user": { "policy": "allow_all" }
   }
 }
-```
-
-**Authorizing M2M flows (client credentials)** — if a backend service calls your API using
-client credentials (no user), authorize the application on the API's **Machine to Machine
-Applications** tab in the Dashboard instead.
-
-> The two fixes are independent — M2M tab authorization does not fix user PKCE flows, and
-> `user.policy: allow_all` does not affect M2M flows.
-
-### Working with `claims.aud`
-
-The `aud` claim can be a `string` or a `string[]` depending on how many audiences are in the
-token. Strict equality checks silently fail when it is an array:
-
-```ts
-// ❌ false when aud is ["https://api.example.com"]
-claims.aud === 'https://api.example.com'
-
-// ✅ works for both string and array
-[].concat(claims.aud).includes('https://api.example.com')
 ```
 
 ## SPA mode
@@ -570,16 +521,15 @@ form instead of the login form, but requires two things:
 
 ## Known limitations
 
-- **React Router middleware** — `auth0Middleware`, `bearerTokenMiddleware`, and `defineRouteAuth`
-  require React Router ≥ 7.9.0, which introduced the middleware API. On earlier 7.x releases use
-  the per-loader helpers (`getSession`, `requireSession`, etc.) instead.
+- **React Router middleware** — `auth0Middleware` and `defineRouteAuth` require React Router
+  ≥ 7.9.0, which introduced the middleware API. On earlier 7.x releases use the per-loader
+  helpers (`getSession`, `requireSession`, etc.) instead.
 - **DPoP** (sender-constrained tokens) is not supported. It is planned once the underlying
   `@auth0/auth0-server-js` foundation gains native support.
 - **`AUTH0_AUDIENCE` restrictions** — the audience value cannot use an `.auth0.com` domain; Auth0
   reserves those. Use the identifier of an API you have registered in your tenant
-  (Dashboard → Applications → APIs → Create API). After creating the API, also authorize your
-  application on the API's **Machine to Machine Applications** tab, otherwise login fails with
-  "Client is not authorized to access resource server".
+  (Dashboard → Applications → APIs → Create API). If login fails with "Client is not authorized
+  to access resource server", see [Auth0 Dashboard setup](#auth0-dashboard-setup).
 - **Hybrid mode (both `AUTH0_*` and `VITE_*` set) is not supported** — when both sets of
   environment variables are present, `Auth0Provider` activates SPA mode but the server-side JWE
   session cookie is also present. SPA logout clears the in-browser token cache but does not clear
