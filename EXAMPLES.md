@@ -308,10 +308,25 @@ export const loader = async ({ request }) => {
 };
 ```
 
+### Another API or scope
+
+Pass the options `@auth0/auth0-server-js` accepts. They are forwarded unchanged:
+
+```ts
+const token = await getAccessToken(request, {
+  audience: 'https://other-api.example.com', // needs Multi-Resource Refresh Token on the tenant
+  scope: 'read:data', // merged with AUTH0_SCOPE; add mergeScopes: false to send only this
+  refresh: true // skip the stored token and exchange the refresh token
+});
+```
+
+Auth0 can grant fewer scopes than requested, or ignore `audience` when Multi-Resource
+Refresh Token is off, without an error. Check the `scope` and `aud` claims of the token you get.
+
 ## Handling token expiry
 
-When `AUTH0_SCOPE` does not include `offline_access` or the refresh token is missing,
-`getAccessToken` throws a `TokenError`. Clear the stale session and redirect to login:
+When the requested scope does not include `offline_access` or the refresh token is missing,
+`getAccessToken` throws a `TokenError`. The original error is kept as `error.cause`. Clear the stale session and redirect to login:
 
 ```ts
 import { getAccessToken, deleteSession } from '@auth0/auth0-react-router/server';
@@ -338,7 +353,9 @@ export const loader = async ({ request }) => {
 
 **Token refresh prerequisites** — silent refresh requires all three of:
 
-1. `AUTH0_SCOPE=openid profile email offline_access` in your `.env`
+1. The requested scope includes `offline_access`. This is already the case when `AUTH0_SCOPE` is
+   unset (the `@auth0/auth0-server-js` default is `openid profile email offline_access`). If you set
+   your own, add it: `AUTH0_SCOPE=openid profile email offline_access`
 2. **Allow Offline Access** enabled on your API (Auth0 Dashboard → Applications → APIs →
    your API → Settings)
 3. **Refresh Token** grant enabled on your application (Auth0 Dashboard → Applications →

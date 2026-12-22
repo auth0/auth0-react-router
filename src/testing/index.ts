@@ -44,8 +44,9 @@ export function createMockTokenSet(
   overrides: Partial<TokenSet> = {}
 ): TokenSet {
   return {
+    audience: 'default',
     accessToken: 'mock-access-token',
-    scope: 'openid profile email',
+    scope: 'openid profile email offline_access',
     expiresAt: Math.floor(Date.now() / 1000) + 3600,
     ...overrides
   };
