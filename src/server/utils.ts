@@ -1,13 +1,12 @@
 import type {
   StateData,
   SessionData,
-  TokenSet as UpstreamTokenSet
+  GetAccessTokenOptions
 } from '@auth0/auth0-server-js';
 import type {
   Auth0Session,
   Auth0User,
-  BrowserSession,
-  TokenSet
+  BrowserSession
 } from '../types/index.js';
 import { MissingSessionError, TokenError } from '../errors/index.js';
 import { Auth0Server } from './auth0-server.js';
@@ -89,7 +88,7 @@ function toAuth0Session(data: SessionData, domain: string): Auth0Session {
     user: data.user as Auth0User,
     idToken: data.idToken,
     refreshToken: data.refreshToken,
-    tokenSets: data.tokenSets as TokenSet[],
+    tokenSets: data.tokenSets,
     domain: data.domain ?? domain
   };
 }
@@ -188,21 +187,74 @@ export async function requireUser(
 // ─── Access token ─────────────────────────────────────────────────────────────
 
 /**
- * Deduplication map: when multiple loaders call getAccessToken with the same
- * request object in parallel, only one token request is made.
+ * Per-call options for {@link getAccessToken}, forwarded verbatim to
+ * auth0-server-js `ServerClient.getAccessToken`. This SDK adds no audience or
+ * scope logic of its own.
+ *
+ * - `audience` — audience of the token. A different audience than the login's
+ *   needs Multi-Resource Refresh Token (MRRT) on the tenant. Defaults to the
+ *   audience of the latest login.
+ * - `scope` — scope to request. Merged with the configured `AUTH0_SCOPE`
+ *   (sent as is when none is configured).
+ * - `mergeScopes` — `false` sends only the scope passed in this call, not
+ *   merged with the configured one. Defaults to `true`. No effect without
+ *   `scope`.
+ * - `refresh` — `true` skips the stored token and exchanges the refresh token.
+ *
+ * Auth0 can grant fewer scopes than requested, or ignore `audience` when MRRT
+ * is off, without returning an error. Check the `scope` and `aud` claims of
+ * the returned token.
  */
-const accessTokenCache = new WeakMap<Request, Promise<string>>();
+export type GetAccessTokenCallOptions = GetAccessTokenOptions;
+
+/**
+ * Deduplication map: when multiple loaders call getAccessToken with the same
+ * request object *and the same options* in parallel, only one token request is
+ * made. Keyed by options because a different audience/scope is a different
+ * token and must never be served from another call's result.
+ */
+const accessTokenCache = new WeakMap<Request, Map<string, Promise<string>>>();
+
+/**
+ * Builds the dedup key for one call. A JSON-encoded tuple, never a joined
+ * string, so values cannot collide (`https://api` + `read:data` vs
+ * `https://api:read` + `data`), and independent of the order the caller wrote
+ * the option keys in. `mergeScopes` only counts when it can change something
+ * (`false` with a `scope`); `refresh` is part of the key so concurrent forced
+ * refreshes share ONE exchange — a second exchange with the same refresh token
+ * is rejected by Auth0 when refresh-token rotation is on.
+ */
+function accessTokenCacheKey(
+  options?: GetAccessTokenCallOptions,
+  includeRefresh = true
+): string {
+  return JSON.stringify([
+    options?.audience ?? null,
+    options?.scope ?? null,
+    options?.scope !== undefined && options.mergeScopes === false,
+    includeRefresh && options?.refresh === true
+  ]);
+}
 
 /**
  * Returns a valid access token for the current user.
  *
  * If the token is expired, it is silently refreshed using the refresh token.
- * Parallel calls within the same request share a single refresh operation.
+ * Parallel calls within the same request (with the same options) share a single
+ * refresh operation.
+ *
+ * Without `options`, the token is looked up exactly as auth0-server-js does by
+ * default: the audience of the latest login and the configured scope. Pass
+ * `options` (`audience`, `scope`, `mergeScopes`, `refresh`) to ask for a token
+ * for another API or scope; they are forwarded to auth0-server-js untouched.
  *
  * **Token refresh prerequisites** — silent refresh only works when all three of
  * the following are configured:
  *
- * 1. `AUTH0_SCOPE` (or the `scope` constructor option) includes `offline_access`.
+ * 1. The requested scope includes `offline_access`. When `AUTH0_SCOPE` / the
+ *    `scope` option is not set, auth0-server-js' default scope
+ *    (`openid profile email offline_access`) already does. If you set your own
+ *    scope, add `offline_access` to it.
  * 2. The Auth0 application has **Allow Offline Access** enabled
  *    (Dashboard → Applications → [your app] → Settings → scroll to "Refresh Token").
  * 3. The **Refresh Token** grant is enabled on the same settings page.
@@ -243,25 +295,55 @@ const accessTokenCache = new WeakMap<Request, Promise<string>>();
  *
  * @throws {TokenError} When no session exists or the token cannot be retrieved.
  */
-export async function getAccessToken(request: Request): Promise<string> {
-  const cached = accessTokenCache.get(request);
+export async function getAccessToken(
+  request: Request,
+  options?: GetAccessTokenCallOptions
+): Promise<string> {
+  const cacheKey = accessTokenCacheKey(options);
+  let perRequest = accessTokenCache.get(request);
+  const cached = perRequest?.get(cacheKey);
   if (cached) return cached;
 
   const auth0 = getInstance();
   const cookieJar = requestCookieJars.get(request) ?? new Response();
   const storeOptions = { request, response: cookieJar };
 
-  const promise = auth0.serverClient
-    .getAccessToken(storeOptions)
+  // Without options, call upstream exactly as before so its defaults apply
+  // (audience of the latest login, configured scope). With options, hand them
+  // to upstream untouched.
+  const upstream = options
+    ? auth0.serverClient.getAccessToken(options, storeOptions)
+    : auth0.serverClient.getAccessToken(storeOptions);
+
+  const promise = upstream
     .then(tokenSet => tokenSet.accessToken)
     .catch(err => {
-      accessTokenCache.delete(request);
+      accessTokenCache.get(request)?.delete(cacheKey);
       throw new TokenError(
-        err instanceof Error ? err.message : 'Failed to retrieve access token'
+        err instanceof Error ? err.message : 'Failed to retrieve access token',
+        // Keep the upstream error (invalid_grant, invalid_target,
+        // session_expired, ...) so callers can tell the failures apart.
+        { cause: err }
       );
     });
 
-  accessTokenCache.set(request, promise);
+  if (!perRequest) {
+    perRequest = new Map();
+    accessTokenCache.set(request, perRequest);
+  }
+  perRequest.set(cacheKey, promise);
+
+  // The session cookie is only read from the incoming request, so a later call
+  // in this request would not see the token a forced refresh just obtained.
+  // Once it succeeds it supersedes any earlier result for the same
+  // audience/scope (without `refresh`), so later plain calls get the fresh token.
+  if (options?.refresh) {
+    const plainKey = accessTokenCacheKey(options, false);
+    promise.then(
+      () => perRequest.set(plainKey, promise),
+      () => undefined
+    );
+  }
   return promise;
 }
 
@@ -303,7 +385,7 @@ export async function updateSession(
       ? { refreshToken: updates.refreshToken }
       : {}),
     ...(updates.tokenSets !== undefined
-      ? { tokenSets: updates.tokenSets as UpstreamTokenSet[] }
+      ? { tokenSets: updates.tokenSets }
       : {}),
     ...(updates.domain !== undefined ? { domain: updates.domain } : {})
   };

@@ -5,6 +5,8 @@
  *   message    — human-readable description
  *   code       — machine-readable string for programmatic handling
  *   statusCode — HTTP status code equivalent
+ *   cause      — (optional) the underlying error, e.g. the auth0-server-js
+ *                error behind a TokenError
  *
  * Object.setPrototypeOf fixes instanceof checks when extending
  * built-in classes like Error in TypeScript.
@@ -13,8 +15,8 @@ export abstract class Auth0Error extends Error {
   abstract readonly code: string;
   abstract readonly statusCode: number;
 
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
     this.name = this.constructor.name;
     Object.setPrototypeOf(this, new.target.prototype);
   }

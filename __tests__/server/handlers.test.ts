@@ -85,8 +85,7 @@ function makeAuth0(
       domain: 'test.auth0.com',
       clientId: 'abc',
       clientSecret: 'secret',
-      secret: 'a-32-char-secret-xxxxxxxxxxxxxxx',
-      scope: 'openid profile email'
+      secret: 'a-32-char-secret-xxxxxxxxxxxxxxx'
     }
   } as unknown as Auth0Server;
 }

@@ -1,3 +1,5 @@
+import type { TokenSet } from '@auth0/auth0-server-js';
+
 // ─── User ─────────────────────────────────────────────────────────────────────
 
 export interface Auth0User {
@@ -11,12 +13,13 @@ export interface Auth0User {
 
 // ─── Token ────────────────────────────────────────────────────────────────────
 
-export interface TokenSet {
-  audience?: string;
-  accessToken: string;
-  scope?: string;
-  expiresAt: number; // Unix timestamp (seconds)
-}
+/**
+ * Re-exported from auth0-server-js so the SDK never narrows it. The upstream
+ * type carries fields that drive its audience/scope logic (`requestedScope`,
+ * `tokenType`, ...); redefining it here would hide them from `beforeSessionSaved`
+ * hooks and make it easy to drop them by accident.
+ */
+export type { TokenSet };
 
 // ─── Sessions ─────────────────────────────────────────────────────────────────
 

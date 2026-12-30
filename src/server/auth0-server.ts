@@ -6,7 +6,6 @@ import {
 } from '@auth0/auth0-server-js';
 import type {
   StateData,
-  TokenSet as UpstreamTokenSet,
   LogoutTokenClaims,
   StateStore,
   SessionStore
@@ -14,7 +13,7 @@ import type {
 import { ConfigurationError } from '../errors/index.js';
 import { ReactRouterCookieHandler } from './cookie-handler.js';
 import type { StoreOptions } from './cookie-handler.js';
-import type { Auth0Session, Auth0User, TokenSet } from '../types/index.js';
+import type { Auth0Session, Auth0User } from '../types/index.js';
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -28,8 +27,18 @@ export interface Auth0ServerConfig {
   clientSecret?: string; // AUTH0_CLIENT_SECRET
   secret?: string; // AUTH0_SESSION_SECRET — used to encrypt session cookies
   appBaseUrl?: string; // AUTH0_APP_BASE_URL
-  audience?: string; // AUTH0_AUDIENCE (optional)
-  scope?: string; // AUTH0_SCOPE (optional, default: openid profile email)
+  /**
+   * AUTH0_AUDIENCE (optional). Forwarded untouched to auth0-server-js as
+   * `authorizationParams.audience`. When unset, no audience is configured.
+   */
+  audience?: string;
+  /**
+   * AUTH0_SCOPE (optional). Forwarded untouched to auth0-server-js as
+   * `authorizationParams.scope`. When unset, auth0-server-js applies its own
+   * default (`openid profile email offline_access`) and always ensures `openid`
+   * is present. This SDK does not add, remove or default any scope itself.
+   */
+  scope?: string;
   /**
    * Called every time the session is written — at login, on token refresh, and
    * on updateSession. Use it to modify or trim the session before it is
@@ -54,8 +63,11 @@ export interface Auth0ServerConfig {
 }
 
 /**
- * Config with all required values resolved and defaults applied.
+ * Config with all required values resolved.
  * Guaranteed to be complete — Auth0Server only holds this after validation.
+ *
+ * `audience` and `scope` are intentionally left `undefined` when not provided:
+ * their defaults and semantics belong to auth0-server-js, not to this SDK.
  */
 export interface ResolvedAuth0ServerConfig {
   domain: string;
@@ -64,7 +76,7 @@ export interface ResolvedAuth0ServerConfig {
   secret: string;
   appBaseUrl?: string;
   audience?: string;
-  scope: string;
+  scope?: string;
 }
 
 // ─── Config resolution ────────────────────────────────────────────────────────
@@ -106,7 +118,8 @@ function resolveConfig(
     secret: options.secret ?? process.env['AUTH0_SESSION_SECRET'],
     appBaseUrl: options.appBaseUrl ?? process.env['AUTH0_APP_BASE_URL'],
     audience: options.audience ?? process.env['AUTH0_AUDIENCE'],
-    scope: options.scope ?? process.env['AUTH0_SCOPE'] ?? 'openid profile email'
+    // No SDK-level default: leave unset so auth0-server-js applies its own.
+    scope: options.scope ?? process.env['AUTH0_SCOPE']
   };
 
   // Collect all missing required fields at once
@@ -145,7 +158,7 @@ export class HookedStateStore {
       user: data.user as Auth0User,
       idToken: data.idToken,
       refreshToken: data.refreshToken,
-      tokenSets: data.tokenSets as TokenSet[],
+      tokenSets: data.tokenSets,
       domain: data.domain
     };
 
@@ -158,7 +171,7 @@ export class HookedStateStore {
       user: session.user,
       idToken: session.idToken,
       refreshToken: session.refreshToken,
-      tokenSets: session.tokenSets as UpstreamTokenSet[],
+      tokenSets: session.tokenSets,
       domain: session.domain
     };
 
@@ -256,8 +269,11 @@ export class Auth0Server {
       domain: this._config.domain,
       clientId: this._config.clientId,
       clientSecret: this._config.clientSecret,
+      // Only forward what the developer actually configured. Anything left out
+      // is resolved by auth0-server-js (default scope, audience handling,
+      // token-set lookup and refresh), so behaviour matches using it directly.
       authorizationParams: {
-        scope: this._config.scope,
+        ...(this._config.scope ? { scope: this._config.scope } : {}),
         ...(this._config.audience ? { audience: this._config.audience } : {})
       },
       transactionStore,

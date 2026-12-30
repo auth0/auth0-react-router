@@ -130,7 +130,10 @@ function SpaAuth0Provider({ children }: Auth0ProviderProps) {
               ...(import.meta.env?.VITE_AUTH0_AUDIENCE && {
                 audience: import.meta.env?.VITE_AUTH0_AUDIENCE
               }),
-              scope: import.meta.env?.VITE_AUTH0_SCOPE ?? 'openid profile email'
+              // No SDK-level default: auth0-spa-js applies its own.
+              ...(import.meta.env?.VITE_AUTH0_SCOPE && {
+                scope: import.meta.env?.VITE_AUTH0_SCOPE
+              })
             }
           }) as SpaClient
       );

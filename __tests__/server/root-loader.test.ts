@@ -42,8 +42,7 @@ function makeAuth0(sessionData?: StateData): Auth0Server {
       clientId: 'client-id',
       clientSecret: 'client-secret',
       secret: 'a-32-char-secret-xxxxxxxxxxxxxxx',
-      appBaseUrl: 'http://localhost:3000',
-      scope: 'openid profile email'
+      appBaseUrl: 'http://localhost:3000'
     }
   } as unknown as Auth0Server;
 }
