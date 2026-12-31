@@ -212,8 +212,9 @@ import { RequireRole } from '@auth0/auth0-react-router';
 
 ## Handling auth errors
 
-Wrap any component that might throw an Auth0 error in `Auth0ErrorBoundary`. All eight
-error classes are caught, useful around `RequireRole` and other guards that throw on failure:
+Wrap any component that might throw an Auth0 error in `Auth0ErrorBoundary`. Every SDK error
+class is caught, because they all extend `Auth0Error`. This is useful around `RequireRole`
+and other guards that throw on failure:
 
 ```tsx
 import { Auth0ErrorBoundary, RequireRole } from '@auth0/auth0-react-router';
